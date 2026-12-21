@@ -11,6 +11,11 @@ endif()
 
 find_package(Threads REQUIRED)
 
+if(WIN32)
+  # Keep std::min / std::max usable when Windows headers pull in the min/max macros.
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 # --- third-party ---
 add_library(clipper2 STATIC
   third_party/clipper2/src/clipper.engine.cpp
