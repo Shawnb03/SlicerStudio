@@ -29,7 +29,7 @@ jobs:
           test -f /tmp/tree/CMakeLists.txt
           test -f /tmp/tree/src/app/main.cpp
           test ! -e /tmp/tree/SlicerStudio.sln
-          rsync -a --delete --exclude='.git' /tmp/tree/ ./
+          rsync -a --delete --exclude='.git' --exclude='.github/workflows' /tmp/tree/ ./
           ls -la
 
       - name: Commit and push to main
