@@ -93,7 +93,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
           $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
-          $argList = @("examples/table_overhang.stl", "--slice", "-o", "build/smoke/table.gcode", "--supports", "tree", "--z-contour", "auto", "--infill", "20")
+          $model = (Resolve-Path "examples/table_overhang.stl").Path
+          $argList = @($model, "--slice", "-o", "build/smoke/table.gcode", "--supports", "tree", "--z-contour", "auto", "--infill", "20")
           $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Headless slice failed with exit code $($p.ExitCode)." }
           $g = Get-Content "build/smoke/table.gcode" -Raw
@@ -107,7 +108,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
           $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
-          $argList = @("examples/table_overhang.stl", "--supports", "tree", "--z-contour", "auto", "--self-test", "build/smoke/selftest-report.txt")
+          # Use an absolute model path so the project file saved by the self-test can be reopened.
+          $model = (Resolve-Path "examples/table_overhang.stl").Path
+          $argList = @($model, "--supports", "tree", "--z-contour", "auto", "--self-test", "build/smoke/selftest-report.txt")
           $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -RedirectStandardOutput "build/smoke/selftest-stdout.txt" -RedirectStandardError "build/smoke/selftest-stderr.txt"
           if (Test-Path "build/smoke/selftest-report.txt") { Get-Content "build/smoke/selftest-report.txt" }
           if (Test-Path "build/smoke/selftest-stdout.txt") { Write-Host "--- self-test stdout ---"; Get-Content "build/smoke/selftest-stdout.txt" }
@@ -160,11 +163,13 @@ jobs:
         run: |
           $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
           New-Item -ItemType Directory -Force -Path docs/images | Out-Null
+          $sphere = (Resolve-Path "examples/sphere.stl").Path
+          $table = (Resolve-Path "examples/table_overhang.stl").Path
           $shots = @(
-            @("examples/sphere.stl", "--screenshot", "docs/images/screenshot-prepare.png"),
-            @("examples/sphere.stl", "--heatmap", "--screenshot", "docs/images/screenshot-heatmap.png"),
-            @("examples/table_overhang.stl", "--supports", "normal", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-normal-supports.png"),
-            @("examples/table_overhang.stl", "--supports", "tree", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-tree-supports.png")
+            @($sphere, "--screenshot", "docs/images/screenshot-prepare.png"),
+            @($sphere, "--heatmap", "--screenshot", "docs/images/screenshot-heatmap.png"),
+            @($table, "--supports", "normal", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-normal-supports.png"),
+            @($table, "--supports", "tree", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-tree-supports.png")
           )
           foreach ($s in $shots) {
             $p = Start-Process -FilePath $exe -ArgumentList $s -Wait -PassThru
