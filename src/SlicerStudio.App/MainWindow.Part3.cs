@@ -33,6 +33,10 @@ public sealed partial class MainWindow : Window
     private void RefreshModelsList()
     {
         _updatingLists = true;
+        // Clear the selection first: the list is bound to _modelRows, so clearing the
+        // rows while an index is selected makes Avalonia throw on Windows.
+        _modelsList.SelectedIndex = -1;
+        _modelsList.SelectedItems?.Clear();
         _modelRows.Clear();
         foreach (var o in _session.Objects)
         {
@@ -46,8 +50,6 @@ public sealed partial class MainWindow : Window
                 Tip = string.IsNullOrEmpty(o.FilePath) ? o.Name : o.FilePath,
             });
         }
-        _modelsList.SelectedIndex = -1;
-        _modelsList.SelectedItems?.Clear();
         _modelsList.ItemsSource = null;
         _modelsList.ItemsSource = _modelRows;
         _modelsList.SelectedIndex = _selected >= 0 && _selected < _modelRows.Count ? _selected : -1;
