@@ -110,7 +110,7 @@ std::string resolveRelative(const std::filesystem::path& dir, const std::string&
     std::filesystem::path p(file);
     if (p.is_absolute()) return p.string();
     std::string rel = file;
-    std::replace(rel.begin(), rel.end(), '/', std::filesystem::path::preferred_separator);
+    std::replace(rel.begin(), rel.end(), '/', static_cast<char>(std::filesystem::path::preferred_separator));
     return (dir / rel).string();
 }
 
