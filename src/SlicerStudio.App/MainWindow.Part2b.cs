@@ -57,13 +57,9 @@ public sealed partial class MainWindow : Window
         try { _layerSlider.Value = value; } finally { _updatingSlider = false; }
     }
 
-    private bool EnterPreviewMode(bool sliceFirst)
+    private bool EnterPreviewMode()
     {
         StopPlay();
-        if (sliceFirst || !_session.HasResult)
-        {
-            if (!SliceNow()) return false;
-        }
         if (_session.Result == null || _session.Result.Layers.Count == 0) return false;
         _previewMode = true;
         _viewport.SetMode(ViewMode.Preview);
@@ -102,21 +98,49 @@ public sealed partial class MainWindow : Window
 
     private async void OnPreviewToggled(bool preview)
     {
-        if (preview)
-        {
-            if (!EnterPreviewMode(true))
-            {
-                _updatingTools = true;
-                _actPreview.IsChecked = false;
-                _updatingTools = false;
-                await AppDialogs.Info(this, "SlicerStudio", string.IsNullOrEmpty(LastError) ? _session.LastError : LastError);
-            }
-        }
-        else
+        if (!preview)
         {
             ExitPreviewMode();
             Status("Prepare mode.");
+            return;
         }
+        var (ran, ok) = await SliceWithBusyAsync();
+        if (!ran)
+        {
+            SyncPreviewToggle();
+            return;
+        }
+        if (!ok || !EnterPreviewMode())
+        {
+            SyncPreviewToggle();
+            await AppDialogs.Info(this, "SlicerStudio", string.IsNullOrEmpty(LastError) ? _session.LastError : LastError);
+        }
+    }
+
+    /// <summary>Sets the busy state and blocks edits (menus, panels, viewport, preview controls).</summary>
+    private bool BeginBusy()
+    {
+        if (_busy) return false;
+        _busy = true;
+        foreach (Control c in _busyControls) c.IsEnabled = false;
+        UpdateTitle();
+        return true;
+    }
+
+    /// <summary>Clears the busy state and enables the controls again.</summary>
+    private void EndBusy()
+    {
+        if (!_busy) return;
+        _busy = false;
+        foreach (Control c in _busyControls) c.IsEnabled = true;
+        UpdateTitle();
+    }
+
+    private void SyncPreviewToggle()
+    {
+        _updatingTools = true;
+        _actPreview.IsChecked = _previewMode;
+        _updatingTools = false;
     }
 
     private void TogglePreview()
@@ -134,19 +158,38 @@ public sealed partial class MainWindow : Window
         return SliceNow();
     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
+    /// <summary>
+    /// Runs one slice on the worker thread with the busy state set. Returns (Ran, Ok).
+    /// Ran is false when another slice is already running.
+    /// </summary>
+    private async Task<(bool Ran, bool Ok)> SliceWithBusyAsync()
+    {
+        if (!BeginBusy()) return (false, false);
+        try
+        {
+            StopPlay();
+            Status("Slicing... " + CpuAffinity.Summary);
+            return (true, await SliceOnWorkerAsync());
+        }
+        finally { EndBusy(); }
+    }
+
     private async Task OnSliceAsync()
     {
-        StopPlay();
-        UpdateTitle();
-        Status("Slicing... " + CpuAffinity.Summary);
-        if (!await SliceOnWorkerAsync())
+        var (ran, ok) = await SliceWithBusyAsync();
+        if (!ran)
+        {
+            Status("A slice is already running. Wait for it to finish.");
+            return;
+        }
+        if (!ok)
         {
             await AppDialogs.Info(this, "SlicerStudio", LastError);
             return;
         }
         if (!_previewMode)
         {
-            if (!EnterPreviewMode(false))
+            if (!EnterPreviewMode())
             {
                 await AppDialogs.Info(this, "SlicerStudio", string.IsNullOrEmpty(LastError) ? _session.LastError : LastError);
                 return;
@@ -169,8 +212,8 @@ public sealed partial class MainWindow : Window
     {
         if (!_previewMode)
         {
-            if (!_session.HasResult && !_session.SliceAll()) return;
-            if (!EnterPreviewMode(false)) return;
+            if (!_session.HasResult && !SliceNow()) return;
+            if (!EnterPreviewMode()) return;
         }
         if (_session.Result == null || _session.Result.Layers.Count == 0) return;
         int maxLayer = Math.Max(0, _session.Result.Layers.Count - 1);
@@ -326,6 +369,20 @@ public sealed partial class MainWindow : Window
         });
         string? path = file?.TryGetLocalPath();
         if (path == null) return;
+        if (!_session.HasResult)
+        {
+            var (ran, ok) = await SliceWithBusyAsync();
+            if (!ran)
+            {
+                await AppDialogs.Info(this, "Export G-code", "A slice is already running. Wait for it to finish.");
+                return;
+            }
+            if (!ok)
+            {
+                await AppDialogs.Info(this, "Export G-code", string.IsNullOrEmpty(LastError) ? "Export failed." : LastError);
+                return;
+            }
+        }
         if (!ExportGcode(path))
         {
             await AppDialogs.Info(this, "Export G-code", string.IsNullOrEmpty(LastError) ? "Export failed." : LastError);
@@ -342,8 +399,9 @@ public sealed partial class MainWindow : Window
         if (_session.Objects.Count == 0) return (false, "Import a model first.");
         if (!_session.HasResult)
         {
-            if (!await SliceOnWorkerAsync())
-                return (false, string.IsNullOrEmpty(LastError) ? _session.LastError : LastError);
+            var (ran, ok) = await SliceWithBusyAsync();
+            if (!ran) return (false, "A slice is already running. Wait for it to finish.");
+            if (!ok) return (false, string.IsNullOrEmpty(LastError) ? _session.LastError : LastError);
         }
         string dir = Path.Combine(Path.GetTempPath(), "SlicerStudio");
         Directory.CreateDirectory(dir);

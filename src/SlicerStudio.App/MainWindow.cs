@@ -62,10 +62,13 @@ public sealed partial class MainWindow : Window
     private bool _overhangHeat;
 
     private bool _updatingLists, _updatingPanel, _updatingLegend, _updatingTools, _updatingSlider, _updatingPlay;
+    private bool _busy;
+    private readonly List<Control> _busyControls = new();
     private int _lastScaleEdited = -1;
 
     public string LastError { get; private set; } = "";
     public bool PreviewMode => _previewMode;
+    public bool IsBusy => _busy;
     public WorkSession Session => _session;
     public int LayerCount => _session.LayerCount;
 
@@ -111,6 +114,7 @@ public sealed partial class MainWindow : Window
         var menuBar = BuildMenuBar();
         DockPanel.SetDock(menuBar, Dock.Top);
         root.Children.Add(menuBar);
+        _busyControls.Add(menuBar);
 
         var status = BuildStatusBar();
         DockPanel.SetDock(status, Dock.Bottom);
@@ -144,6 +148,13 @@ public sealed partial class MainWindow : Window
         center.Children.Add(_previewPanel);
         _previewPanel.IsVisible = false;
         root.Children.Add(center);
+
+        // Controls that edits go through. They are disabled while a slice runs on the worker.
+        _busyControls.Add(left);
+        _busyControls.Add(right);
+        _busyControls.Add(toolbar);
+        _busyControls.Add(_viewport);
+        _busyControls.Add(_previewPanel);
 
         Content = root;
     }

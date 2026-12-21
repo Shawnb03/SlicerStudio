@@ -357,6 +357,7 @@ public sealed partial class MainWindow : Window
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
+        if (_busy) { e.Handled = true; return; }
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (ctrl && e.Key == Key.Z && shift) { Redo(); e.Handled = true; }
