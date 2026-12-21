@@ -186,4 +186,24 @@ public sealed class SettingsView : UserControl
         foreach (var f in _fields) s.Set(f.Def.Key, f.Value);
         return s;
     }
+
+    /// <summary>Reads one setting value from its editor (used by quick controls).</summary>
+    public double GetValue(string key)
+    {
+        foreach (var f in _fields)
+            if (f.Def.Key == key) return f.Value;
+        return _settings.Get(key);
+    }
+
+    /// <summary>Writes one setting value into its editor without raising Changed.</summary>
+    public void SetValue(string key, double value)
+    {
+        foreach (var f in _fields)
+        {
+            if (f.Def.Key != key) continue;
+            _updating = true;
+            try { f.Value = value; } finally { _updating = false; }
+            return;
+        }
+    }
 }
