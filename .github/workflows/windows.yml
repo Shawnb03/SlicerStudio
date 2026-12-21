@@ -151,3 +151,43 @@ jobs:
             if (-not (Test-Path "dist/SlicerStudio-$env:VERSION-win64-setup.exe")) { throw "Installer was not created." }
             Write-Host ("Installer: {0} bytes" -f (Get-Item "dist/SlicerStudio-$env:VERSION-win64-setup.exe").Length)
           }
+
+      - name: Update documentation screenshots (optional)
+        continue-on-error: true
+        run: |
+          $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
+          New-Item -ItemType Directory -Force -Path docs/images | Out-Null
+          $shots = @(
+            @("examples/sphere.stl", "--screenshot", "docs/images/screenshot-prepare.png"),
+            @("examples/sphere.stl", "--heatmap", "--screenshot", "docs/images/screenshot-heatmap.png"),
+            @("examples/table_overhang.stl", "--supports", "normal", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-normal-supports.png"),
+            @("examples/table_overhang.stl", "--supports", "tree", "--infill", "20", "--z-contour", "auto", "--preview", "--screenshot", "docs/images/screenshot-preview-tree-supports.png")
+          )
+          foreach ($s in $shots) {
+            $p = Start-Process -FilePath $exe -ArgumentList $s -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Write-Host "Screenshot generation failed: $($s -join ' ')" -ForegroundColor Yellow }
+          }
+          if (Test-Path "build/smoke/selftest-layouts.png") { Copy-Item "build/smoke/selftest-layouts.png" "docs/images/screenshot-layouts.png" -Force }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host "Documentation screenshots are up to date." } else {
+            git commit -m "Update documentation screenshots"
+            git push
+          }
+
+      - name: Upload Windows x64 app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlicerStudio-windows-x64
+          if-no-files-found: error
+          path: |
+            dist/SlicerStudio-0.2.0-win64-portable.zip
+            dist/SlicerStudio-0.2.0-win64-setup.exe
+            build/smoke/table.gcode
+            build/smoke/selftest-report.txt
+            build/smoke/selftest.png
+            build/smoke/selftest-preview.png
+            build/smoke/selftest-heatmap.png
+            build/smoke/selftest-layouts.png
