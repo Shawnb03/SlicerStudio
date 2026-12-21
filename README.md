@@ -36,6 +36,9 @@ PrusaSlicer, OrcaSlicer or Bambu Studio. Licence: **AGPL-3.0-or-later** (see `LI
 
 ![Layout comparison view](docs/images/screenshot-layouts.png)
 
+The screenshots in `docs/images/` were refreshed by CI from the Windows build (real Qt 6
+window, OpenGL 2.0 offscreen render with the software GL fallback).
+
 ---
 
 ## 1. Status at a glance
@@ -44,8 +47,8 @@ PrusaSlicer, OrcaSlicer or Bambu Studio. Licence: **AGPL-3.0-or-later** (see `LI
 | --- | --- | --- |
 | Slicing engine (`src/core`, static library `slicerstudio_core`) | **Done** | C++20, no UI dependency. **244 automated checks pass** on Linux (g++ 13, CMake/Ninja). |
 | GUI (`src/app`) | **Done (subset)** | Qt 6 Widgets window. GUI self-test passes on Linux (offscreen Qt platform + EGL surfaceless GL 2.0 render on Mesa llvmpipe): **21 checks, RESULT: PASS**. |
-| OpenGL 2.0 viewport engine | **Done (Linux verified)** | GLSL 1.20 shaders, VBO batches, FBO + `glReadPixels` offscreen render; screenshots show bed, model, toolpaths, heatmap and HUD. Real `QOpenGLWidget` path on a desktop with a display and the Windows offscreen path are **unverified** here. |
-| Windows 11 x64 exe, portable zip, installer | **Unverified for the C++ port** | Workflow and `scripts/build-windows.ps1` were rewritten for CMake + Qt 6 + `windeployqt`; they have not run on Windows CI yet. |
+| OpenGL 2.0 viewport engine | **Done (Linux and Windows CI verified)** | GLSL 1.20 shaders, VBO batches, FBO + `glReadPixels` offscreen render; screenshots show bed, model, toolpaths, heatmap and HUD. Linux uses an EGL surfaceless context; Windows CI uses a Qt offscreen context with `QT_OPENGL=software`. The real `QOpenGLWidget` path on a desktop display is **unverified**. |
+| Windows 11 x64 exe, portable zip, installer | **Done** | Windows CI run [50792428972](https://github.com/Shawnb03/SlicerStudio/actions/runs/50792428972) passed with Qt 6.8.3 (MSVC 2022 64-bit kit) and uploaded the `SlicerStudio-windows-x64` artifact (91,765,380 bytes). It holds the portable zip, the Inno Setup installer (41,052,771 bytes), the smoke G-code, the self-test report and four PNGs. |
 | Print on a real printer | **Unverified** | Defaults match the owner's printer: Duet 3 6HC in SBC mode, 0.4 mm nozzle, bed 370 x 250 x 270 mm, G-code flavour Duet RRF 3. The Duet dialog was not tested with a real board. |
 | Real OrcaSlicer engine | **Not usable here** | See [docs/orca-engine-notes.md](docs/orca-engine-notes.md). SlicerStudio uses its own C++ engine. |
 | Feature coverage vs. PrusaSlicer / Simplify3D 6.0 / OrcaSlicer | **Partial** | Honest list: [docs/feature-comparison.md](docs/feature-comparison.md). |
@@ -104,12 +107,20 @@ cmake --build build-cpp --parallel
 ### GitHub Actions
 
 `.github/workflows/windows.yml` runs on `windows-latest`: checks out the source, sets up
-MSVC x64 and Qt 6 (MSVC 2019 64-bit kit), configures with CMake + Ninja, builds Release,
-runs the core checks, deploys with `windeployqt` into `dist/SlicerStudio-win64-portable`,
-checks the PE x64 header, runs the headless `--slice` smoke test and the GUI `--self-test`
-(must print `RESULT: PASS`, no `FAIL`), builds the portable zip, installs Inno Setup 6
-(Chocolatey if missing) and the installer, optionally refreshes the documentation
-screenshots, and uploads the artifact **`SlicerStudio-windows-x64`**.
+MSVC x64 and Qt 6 (6.8.3, MSVC 2022 64-bit kit), configures with CMake + Ninja, builds
+Release, runs the core checks, deploys with `windeployqt` into
+`dist/SlicerStudio-win64-portable`, checks the PE x64 header, runs the headless `--slice`
+smoke test and the GUI `--self-test` (with `QT_OPENGL=software`; must print
+`RESULT: PASS`, no `FAIL`), builds the portable zip, installs Inno Setup 6 (Chocolatey if
+missing) and builds the installer, refreshes the documentation screenshots, and uploads
+the artifact **`SlicerStudio-windows-x64`**.
+
+**Verified on Windows:** run [50792428972](https://github.com/Shawnb03/SlicerStudio/actions/runs/50792428972)
+(commit `a9a132ac`, 2026-12-21) passed all steps: build, core tests, `windeployqt`, PE x64
+check, `--slice` smoke test, GUI self-test `RESULT: PASS` (21 checks), portable zip
+(50,931,092 bytes), Inno Setup installer (41,052,771 bytes) and artifact upload
+(`SlicerStudio-windows-x64`, 91,765,380 bytes). The optional screenshot step then committed
+the refreshed Windows screenshots (`f6674257`).
 
 ---
 
@@ -370,7 +381,7 @@ scripts/build-windows.ps1        Windows build/test/deploy/package script (CMake
 .github/workflows/windows.yml    Windows x64 CI (self-test on runner, artifacts)
 docs/feature-comparison.md       feature status for every requested feature, limits, test coverage
 docs/orca-engine-notes.md        OrcaSlicer engine attempt, blockers, missing dependencies
-docs/images/                     screenshots (rendered with the OpenGL 2.0 offscreen engine on Linux)
+docs/images/                     screenshots (refreshed by CI from the Windows build, OpenGL 2.0 engine)
 ```
 
 ### OpenGL 2.0 viewport engine notes
@@ -413,11 +424,16 @@ docs/images/                     screenshots (rendered with the OpenGL 2.0 offsc
 | `--slice examples/table_overhang.stl --supports tree --z-contour auto --infill 20` | **Pass** (Linux) | 63 layers, 15431 moves, 1.65 m / 4.91 g |
 | `--self-test` (offscreen GUI + GL 2.0 render) | **Pass: 21 checks, RESULT: PASS** (Linux, Qt 6 offscreen platform, EGL surfaceless, Mesa llvmpipe GL 4.5 compatibility context, GLSL 1.20 shaders) | load, slice, export, project save/open, preview, undo/redo, heatmap, layouts, profile, four PNG screenshots |
 | `--heatmap --screenshot` | **Pass** (Linux) | screenshot with GL 2.0 scene |
-| Windows build script / CI workflow | **Not run** | rewritten for CMake + Qt 6; first run still needed |
+| Windows CI workflow (`windows-latest`), run 50792428972 | **Pass** (Windows, 2026-12-21) | CMake + Ninja Release build with MSVC and Qt 6.8.3, core tests, `windeployqt`, PE x64 check, `--slice` smoke test, GUI self-test `RESULT: PASS` with `QT_OPENGL=software`, portable zip, Inno Setup installer, artifact upload, refreshed screenshots |
+
+Windows CI checks the artifact itself: the downloaded `selftest-report.txt` says
+`RESULT: PASS` (21 checks) and the Windows `selftest.png` shows the Qt window with the
+OpenGL 2.0 scene. `scripts/build-windows.ps1` was not run on a Windows machine; the
+workflow is the verified Windows build path.
 
 Not covered: interactive mouse/keyboard use of the dialogs on a Windows desktop, the real
-`QOpenGLWidget` path on a desktop display (no X server/GPU in this environment), the
-Windows offscreen GL fallback, real printers, and a real Duet 3 6HC connection.
+`QOpenGLWidget` path on a desktop display (no X server/GPU in this environment), real
+printers, and a real Duet 3 6HC connection.
 
 ---
 
@@ -439,16 +455,17 @@ Full list with status for each feature: [docs/feature-comparison.md](docs/featur
    `.gcode.3mf` export, mesh reduction, Orca/Bambu/Prusa profile import, multi-material
    painting, SLA mode.
 4. **Different layer heights on different models in one job** share one preview layer index.
-5. **Windows build** for the C++/Qt port is written but not yet run on Windows CI.
-   Interactive desktop use on Windows 11 was not tried by hand.
+5. **Windows build** for the C++/Qt port passes in Windows CI (run 50792428972).
+   Interactive desktop use on Windows 11 was not tried by hand, and
+   `scripts/build-windows.ps1` was not run on a Windows machine.
 6. **Duet output** uses generic RRF 3 commands only. The Duet dialog uploads G-code over the
    HTTP API and starts it with `M32`, but it does not call board macros or set pressure
    advance. The Duet `config.g` must already define the axes, heaters and fan. The dialog was
    not tested with a real Duet 3 6HC.
-7. **Interactive GUI use** was only checked by the offscreen self-test on Linux, not by a
-   person clicking through every dialog. The desktop `QOpenGLWidget` path uses the same
-   shaders and batch builder as the verified offscreen path, but it was not viewed on a
-   display here.
+7. **Interactive GUI use** was only checked by the offscreen self-test on Linux and Windows
+   CI, not by a person clicking through every dialog. The desktop `QOpenGLWidget` path uses
+   the same shaders and batch builder as the verified offscreen path, but it was not viewed
+   on a display here.
 
 ---
 
