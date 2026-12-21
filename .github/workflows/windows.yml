@@ -118,3 +118,11 @@ jobs:
             if (-not (Test-Path "build/smoke/$png")) { throw "GUI self-test did not write build/smoke/$png." }
             Write-Host ("OK: selftest image {0} ({1} bytes)" -f $png, (Get-Item "build/smoke/$png").Length)
           }
+
+      - name: Build portable zip
+        run: |
+          $dist = "dist/SlicerStudio-win64-portable"
+          Copy-Item README.md, LICENSE, NOTICE.md $dist
+          Copy-Item examples "$dist/examples" -Recurse
+          Compress-Archive -Path "$dist/*" -DestinationPath "dist/SlicerStudio-$env:VERSION-win64-portable.zip" -Force
+          Write-Host ("Portable zip: {0} bytes" -f (Get-Item "dist/SlicerStudio-$env:VERSION-win64-portable.zip").Length)
