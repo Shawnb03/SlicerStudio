@@ -11,9 +11,8 @@ permissions:
 
 env:
   VERSION: 0.2.0
-  DOTNET_NOLOGO: 'true'
-  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
-  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+  QT_VERSION: '6.5.3'
+  QT_ARCH: 'win64_msvc2019_64'
 
 jobs:
   build-windows-x64:
@@ -27,57 +26,55 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Set up .NET SDK 10
-        uses: actions/setup-dotnet@v4
+      - name: Set up MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          dotnet-version: '10.0.x'
+          arch: x64
 
-      - name: Show .NET SDK version
-        run: dotnet --info
+      - name: Install Qt 6 (MSVC 2019 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ env.QT_ARCH }}
+          cache: true
 
-      - name: Check that the .NET SDK 10 is active
+      - name: Check toolchain
         run: |
-          $sdks = & dotnet --list-sdks
-          $sdks | ForEach-Object { Write-Host $_ }
-          $has10 = $false
-          foreach ($line in $sdks) { if ($line -match '^10\.') { $has10 = $true } }
-          if (-not $has10) {
-            throw @"
-          No .NET SDK 10 found. global.json asks for 10.0.100 with rollForward latestFeature.
-          Fixes: (1) check that setup-dotnet installed 10.0.x (dotnet --list-sdks);
-          (2) if setup-dotnet failed, install with the official script:
-              iwr https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
-              ./dotnet-install.ps1 -Channel 10.0 -Architecture x64
-          (3) make sure no older global.json (dotnet-new / VS installs) shadows this one;
-          (4) x86 and x64 SDKs are separate: install the x64 SDK.
-          "@
-          }
-          $ver = & dotnet --version
-          Write-Host "Active .NET SDK: $ver"
+          cmake --version
+          ninja --version
+          Write-Host "QT_ROOT_DIR=$env:QT_ROOT_DIR"
+          if (-not (Test-Path (Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe"))) { throw "Qt 6 was not installed correctly." }
 
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json', 'Directory.Build.props') }}
-          restore-keys: nuget-${{ runner.os }}-
-
-      - name: Restore packages
-        run: dotnet restore SlicerStudio.sln
+      - name: Configure (CMake + Ninja, Release)
+        run: |
+          cmake -S . -B build-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Release)
-        run: dotnet build SlicerStudio.sln -c Release --no-restore
+        run: cmake --build build-cpp --parallel
 
       - name: Run core unit tests
-        run: dotnet run --project tests/SlicerStudio.Core.Tests/SlicerStudio.Core.Tests.csproj -c Release --no-build
+        run: |
+          .\build-cpp\SlicerStudioCoreTests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Core tests failed with exit code $LASTEXITCODE." }
 
-      - name: Publish self-contained win-x64 build
-        run: dotnet publish src/SlicerStudio.App/SlicerStudio.App.csproj -c Release -r win-x64 --self-contained true -o dist/SlicerStudio-win64-portable
+      - name: Assemble portable folder (windeployqt)
+        run: |
+          $dist = "dist/SlicerStudio-win64-portable"
+          if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "build-cpp/SlicerStudio.exe" $dist
+          $exe = (Resolve-Path (Join-Path $dist "SlicerStudio.exe")).Path
+          & (Join-Path $env:QT_ROOT_DIR "bin/windeployqt.exe") --release --compiler-runtime $exe
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE." }
+          Copy-Item README.md, LICENSE, NOTICE.md $dist
+          Copy-Item examples "$dist/examples" -Recurse
+          Write-Host "Portable folder contents:"
+          Get-ChildItem $dist | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Check that SlicerStudio.exe is a 64-bit (x64) Windows binary
         run: |
           $exe = "dist/SlicerStudio-win64-portable/SlicerStudio.exe"
-          if (-not (Test-Path $exe)) { throw "SlicerStudio.exe was not published." }
+          if (-not (Test-Path $exe)) { throw "SlicerStudio.exe was not built." }
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
           $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
           $sig = [System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4)
@@ -104,18 +101,18 @@ jobs:
           if ($g -notmatch "G28") { throw "G-code has no start sequence." }
           Write-Host ("Headless slice OK: {0} bytes of G-code." -f (Get-Item "build/smoke/table.gcode").Length)
 
-      - name: GUI workflow self-test (offscreen mode)
+      - name: GUI workflow self-test (OpenGL 2.0 offscreen render)
         run: |
           New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
           $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
-          # Use an absolute model path so the project file saved by the self-test can be reopened.
           $model = (Resolve-Path "examples/table_overhang.stl").Path
+          # Use Qt's software OpenGL (Mesa llvmpipe, deployed as opengl32sw.dll) on the runner.
+          $env:QT_OPENGL = "software"
           $argList = @($model, "--supports", "tree", "--z-contour", "auto", "--self-test", "build/smoke/selftest-report.txt")
           $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -RedirectStandardOutput "build/smoke/selftest-stdout.txt" -RedirectStandardError "build/smoke/selftest-stderr.txt"
           if (Test-Path "build/smoke/selftest-report.txt") { Get-Content "build/smoke/selftest-report.txt" }
           if (Test-Path "build/smoke/selftest-stdout.txt") { Write-Host "--- self-test stdout ---"; Get-Content "build/smoke/selftest-stdout.txt" }
           if (Test-Path "build/smoke/selftest-stderr.txt") { Write-Host "--- self-test stderr ---"; Get-Content "build/smoke/selftest-stderr.txt" }
-          if (Test-Path "build/smoke/selftest-report.txt.crash.txt") { Write-Host "--- self-test crash ---"; Get-Content "build/smoke/selftest-report.txt.crash.txt" }
           if ($p.ExitCode -ne 0) { throw "GUI self-test failed with exit code $($p.ExitCode)." }
           $report = Get-Content "build/smoke/selftest-report.txt" -Raw
           if ($report -notmatch "RESULT: PASS") { throw "GUI self-test report does not say RESULT: PASS." }
@@ -128,8 +125,6 @@ jobs:
       - name: Build portable zip
         run: |
           $dist = "dist/SlicerStudio-win64-portable"
-          Copy-Item README.md, LICENSE, NOTICE.md $dist
-          Copy-Item examples "$dist/examples" -Recurse
           Compress-Archive -Path "$dist/*" -DestinationPath "dist/SlicerStudio-$env:VERSION-win64-portable.zip" -Force
           Write-Host ("Portable zip: {0} bytes" -f (Get-Item "dist/SlicerStudio-$env:VERSION-win64-portable.zip").Length)
 
