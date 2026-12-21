@@ -249,12 +249,27 @@ public static class Program
         if (opts.SelfTestPath != null || opts.ScreenshotPath != null)
         {
             // Offscreen render: works on any machine and on CI without a display.
-            AppBuilder.Configure<App>()
-                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-                .WithInterFont()
-                .UseSkia()
-                .SetupWithoutStarting();
-            return opts.SelfTestPath != null ? RunSelfTest(opts) : RunScreenshot(opts);
+            try
+            {
+                AppBuilder.Configure<App>()
+                    .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+                    .WithInterFont()
+                    .UseSkia()
+                    .SetupWithoutStarting();
+                return opts.SelfTestPath != null ? RunSelfTest(opts) : RunScreenshot(opts);
+            }
+            catch (Exception ex)
+            {
+                // Headless render failed: write the full exception so CI logs show the cause.
+                Console.Error.WriteLine(ex.ToString());
+                try
+                {
+                    string crash = (opts.SelfTestPath ?? opts.ScreenshotPath!) + ".crash.txt";
+                    File.WriteAllText(crash, ex.ToString());
+                }
+                catch (Exception) { }
+                return 3;
+            }
         }
         Cli = opts;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);

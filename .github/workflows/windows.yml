@@ -108,8 +108,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
           $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
           $argList = @("examples/table_overhang.stl", "--supports", "tree", "--z-contour", "auto", "--self-test", "build/smoke/selftest-report.txt")
-          $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru -RedirectStandardOutput "build/smoke/selftest-stdout.txt" -RedirectStandardError "build/smoke/selftest-stderr.txt"
           if (Test-Path "build/smoke/selftest-report.txt") { Get-Content "build/smoke/selftest-report.txt" }
+          if (Test-Path "build/smoke/selftest-stdout.txt") { Write-Host "--- self-test stdout ---"; Get-Content "build/smoke/selftest-stdout.txt" }
+          if (Test-Path "build/smoke/selftest-stderr.txt") { Write-Host "--- self-test stderr ---"; Get-Content "build/smoke/selftest-stderr.txt" }
+          if (Test-Path "build/smoke/selftest-report.txt.crash.txt") { Write-Host "--- self-test crash ---"; Get-Content "build/smoke/selftest-report.txt.crash.txt" }
           if ($p.ExitCode -ne 0) { throw "GUI self-test failed with exit code $($p.ExitCode)." }
           $report = Get-Content "build/smoke/selftest-report.txt" -Raw
           if ($report -notmatch "RESULT: PASS") { throw "GUI self-test report does not say RESULT: PASS." }
