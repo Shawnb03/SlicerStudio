@@ -1,6 +1,7 @@
 # NOTICE
 
-SlicerStudio — desktop 3D printing slicer for Windows 11 (64-bit).
+SlicerStudio — desktop 3D printing slicer for Windows 11 (64-bit), written in C++20 with Qt 6
+and an OpenGL 2.0 viewport engine.
 Copyright (C) 2026 Shawn Buie and SlicerStudio contributors.
 
 SlicerStudio is free software: you can redistribute it and/or modify it under the terms of
@@ -21,25 +22,40 @@ kept and the combined source must stay under AGPL-3.0.
 
 ## Third-party components
 
-All third-party components are consumed as NuGet packages (restored at build time); the
-repository does not vendor their source code. The packages are listed here for attribution.
+### Vendored source (in `third_party/`)
 
 | Component | Version | Licence | Notes |
 | --- | --- | --- | --- |
-| Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent, Avalonia.Fonts.Inter, Avalonia.Headless, Avalonia.Skia | 11.3.24 | MIT | Cross-platform UI framework used for the window, panels, dialogs and input handling |
-| Clipper2 | 2.0.0 | Boost Software License 1.0 | 2D polygon offsetting, boolean operations, triangulation (`SlicerStudio.Core`) |
-| SkiaSharp, HarfBuzzSharp (dependencies of Avalonia.Skia) | as resolved by NuGet | MIT | 2D rendering and text shaping for the window |
-| Inter font (Avalonia.Fonts.Inter) | as resolved by NuGet | SIL Open Font License 1.1 | Default UI font, embedded by the package |
-| .NET runtime and libraries (Microsoft.NETCore.App, Microsoft.WindowsDesktop.App-free runtime pack for `win-x64`) | 10.x | MIT | Runtime included in the self-contained portable build and installer |
+| Clipper2 | 2.0.1 | Boost Software License 1.0 | 2D polygon offsetting, boolean operations, triangulation (`third_party/clipper2`) |
+| nlohmann/json | 3.11.3 | MIT | JSON parsing for project files and printer profiles (`third_party/nlohmann/json.hpp`) |
+| miniz | 11.0.2 | MIT | ZIP reading for 3MF files (`third_party/miniz`) |
+| TinyXML-2 | 10.0.0 | zlib licence | XML parsing for 3MF files (`third_party/tinyxml2`) |
+| cpp-httplib | 0.18.7 | MIT | HTTP client for the Duet 3 6HC RepRapFirmware API (`third_party/httplib/httplib.h`) |
 
-The license text of each NuGet package is inside its package (`.nupkg`) in the NuGet cache
-and on the package's project page. A self-contained `win-x64` build also includes the
-`.NET` runtime files; their licence and third-party notices are in `SlicerStudio.exe`'s
-`*.deps.json` dependency list and the corresponding packages.
+The licence text of each vendored component is in its source file header and in the
+component's `LICENSE` file in `third_party/` (where included).
+
+### Qt 6 (linked at build time, deployed as DLLs)
+
+Qt 6 Core, Gui, Widgets, OpenGL, OpenGLWidgets — **GNU Lesser General Public License v3
+(LGPLv3)**, or commercial licence. Qt is dynamically linked (DLLs placed next to
+`SlicerStudio.exe` by `windeployqt`). Qt licence texts and third-party notices are in the Qt
+installation (`Licenses/` folder) and must be included with any binary distribution of the
+app. Qt's `opengl32sw.dll` (Mesa llvmpipe, MIT-style Mesa licence) is a software OpenGL
+fallback deployed by `windeployqt` on Windows.
+
+### Runtime components
+
+| Component | Licence | Notes |
+| --- | --- | --- |
+| OpenGL 2.0 driver (`opengl32.dll` / GPU driver, or `opengl32sw.dll` / Mesa llvmpipe) | System / driver vendor, Mesa licence for llvmpipe | Provided by the operating system or the graphics driver; not shipped by SlicerStudio except the Qt software fallback |
+| MSVC C++ runtime (`vcruntime140.dll`, `msvcp140.dll` on Windows) | Microsoft redistributable | Deployed by `windeployqt` when needed |
 
 ## Build tools (not distributed with the source)
 
-- .NET SDK 10 (MIT) — needed to build and test
+- CMake (BSD-3-Clause), Ninja (Apache-2.0), MSVC 2022 / g++ (compiler licences)
+- Qt 6 SDK (LGPLv3 or commercial) — headers and CMake config needed to build
 - Inno Setup 6 (Inno Setup licence) — needed for the installer
-- GitHub Actions `actions/checkout`, `actions/setup-dotnet`, `actions/upload-artifact` (MIT) in CI
+- GitHub Actions `actions/checkout`, `jurplel/install-qt-action`, `ilammy/msvc-dev-cmd`,
+  `actions/upload-artifact` (MIT) in CI
 - Python 3 (PSF licence) — optional, only used by `resources/generate_icon.py`

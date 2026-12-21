@@ -2,8 +2,8 @@
 ; Build after the portable folder exists:
 ;   ISCC.exe installer\SlicerStudio.iss
 ; Expects dist\SlicerStudio-win64-portable\ (assembly is done by scripts\build-windows.ps1 -Package
-; or the GitHub Actions workflow, both of which publish the app with:
-;   dotnet publish src\SlicerStudio.App\SlicerStudio.App.csproj -c Release -r win-x64 --self-contained true -o dist\SlicerStudio-win64-portable).
+; or the GitHub Actions workflow, both of which build the C++ app with CMake + Qt 6 and deploy it with:
+;   windeployqt --release dist\SlicerStudio-win64-portable\SlicerStudio.exe).
 
 #define AppName "SlicerStudio"
 #define AppVersion "0.2.0"

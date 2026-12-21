@@ -1,0 +1,389 @@
+// SlicerStudio - support generation (grid columns and organic tree supports)
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "Slicer.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace ss {
+namespace Supports {
+
+namespace {
+
+struct OverhangTri {
+    double zMin = 0, zMax = 0, cz = 0;
+    Path2 tri;
+    Vec2 centroid;
+};
+
+std::vector<OverhangTri> collectOverhangTriangles(const Mesh& mesh, const Settings& s) {
+    std::vector<OverhangTri> output;
+    double threshold = s.supportThresholdAngle;
+    double cosT = std::cos(threshold * Math::PI / 180.0);
+    for (const auto& t : mesh.triangles) {
+        Vec3 a = mesh.vertices[t.a];
+        Vec3 b = mesh.vertices[t.b];
+        Vec3 c = mesh.vertices[t.c];
+        Vec3 n = (b - a).cross(c - a);
+        double len = n.length();
+        if (len < 1e-12) continue;
+        n = n / len;
+        // Downward-facing faces flatter than the threshold angle from horizontal.
+        if (n.z > -cosT) continue;
+        OverhangTri o;
+        o.zMin = std::min(a.z, std::min(b.z, c.z));
+        o.zMax = std::max(a.z, std::max(b.z, c.z));
+        o.cz = (a.z + b.z + c.z) / 3.0;
+        o.centroid = Vec2((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
+        // Ignore the flat underside of an object that rests directly on the bed.
+        if (o.zMax <= 0.05) continue;
+        o.tri = Path2{Vec2(a.x, a.y), Vec2(b.x, b.y), Vec2(c.x, c.y)};
+        if (Polygons::pathArea(o.tri) < 1e-4) continue;
+        output.push_back(std::move(o));
+    }
+    return output;
+}
+
+Path2 bedRect(const Settings& s) {
+    double hx = (double)s.bedSizeX * 0.5 - 0.5, hy = (double)s.bedSizeY * 0.5 - 0.5;
+    return Path2{Vec2(-hx, -hy), Vec2(hx, -hy), Vec2(hx, hy), Vec2(-hx, hy)};
+}
+
+// ---------------------------------------------------------------------------------------
+// Normal (grid column) supports
+// ---------------------------------------------------------------------------------------
+std::vector<Paths2> generateNormalSupports(const Mesh& mesh, const Settings& s,
+    const std::vector<double>& layerZ, const std::vector<Paths2>& contours, bool snug) {
+    int n = (int)layerZ.size();
+    std::vector<Paths2> output(n);
+    auto oh = collectOverhangTriangles(mesh, s);
+    if (oh.empty()) return output;
+    std::sort(oh.begin(), oh.end(), [](const OverhangTri& a, const OverhangTri& b) { return b.cz > a.cz; });
+
+    Paths2 bed{bedRect(s)};
+    Paths2 cumulative;
+    int next = 0;
+    double zGap = s.supportZGap;
+    double xyGap = snug ? (double)s.supportXYGap * 0.4 : (double)s.supportXYGap;
+    for (int i = n - 1; i >= 0; --i) {
+        double z = layerZ[i];
+        bool changed = false;
+        while (next < (int)oh.size() && oh[next].cz > z + zGap) {
+            cumulative.push_back(oh[next].tri);
+            ++next;
+            changed = true;
+        }
+        if (cumulative.empty()) continue;
+        if (changed || i == n - 1) cumulative = Polygons::unite(cumulative);
+        Paths2 grown = Polygons::offset(contours[i], xyGap);
+        Paths2 region = Polygons::difference(cumulative, grown);
+        region = Polygons::intersect(region, bed);
+        region = Polygons::simplify(region, 0.02);
+        output[i] = std::move(region);
+    }
+    return output;
+}
+
+// ---------------------------------------------------------------------------------------
+// Tree (organic, merging branches) supports
+// ---------------------------------------------------------------------------------------
+struct Branch {
+    Vec2 p;
+    double r = 0.4;
+    int id = 0;
+};
+
+Path2 circlePath(Vec2 c, double r, int segments = 14) {
+    Path2 p;
+    p.reserve(segments);
+    for (int k = 0; k < segments; ++k) {
+        double a = 2.0 * Math::PI * k / segments;
+        p.emplace_back(c.x + r * std::cos(a), c.y + r * std::sin(a));
+    }
+    return p;
+}
+
+// Finds a point outside the grown outlines near p, searching outward up to maxDist.
+bool findOutside(const Paths2& grown, Vec2& p, double maxDist, double clearance) {
+    if (!Polygons::pointInPaths(grown, p)) return true;
+    for (double d = 0.25; d <= maxDist; d += 0.25) {
+        for (int k = 0; k < 32; ++k) {
+            double a = 2.0 * Math::PI * k / 32.0;
+            Vec2 q(p.x + d * std::cos(a), p.y + d * std::sin(a));
+            if (!Polygons::pointInPaths(grown, q)) {
+                Vec2 dir = (q - p).normalized();
+                Vec2 q2 = q + dir * clearance;
+                p = !Polygons::pointInPaths(grown, q2) ? q2 : q;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
+    const std::vector<double>& layerZ, const std::vector<double>& layerH,
+    const std::vector<Paths2>& contours, bool slim) {
+    int n = (int)layerZ.size();
+    std::vector<Paths2> output(n);
+    auto oh = collectOverhangTriangles(mesh, s);
+    if (oh.empty()) return output;
+
+    double tipR = std::max(0.2, (double)s.treeTipDiameter * 0.5);
+    if (slim) tipR = std::max(0.15, tipR * 0.65);
+    double zGap = s.supportZGap;
+    double xyGap = s.supportXYGap;
+    double mergeDist = s.treeMergeDistance;
+    double leanDeg = Math::clamp(s.treeBranchAngle, 5.0, 80.0);
+    if (slim) leanDeg = std::min(80.0, leanDeg * 1.2);
+    double maxLean = std::tan(leanDeg * Math::PI / 180.0);
+    double bedHX = (double)s.bedSizeX * 0.5 - 1.0, bedHY = (double)s.bedSizeY * 0.5 - 1.0;
+
+    // Build tips: sample each overhang triangle at its lowest level.
+    std::vector<std::vector<Branch>> tipsAt(n);
+    for (const auto& o : oh) {
+        double zTip = o.zMin - zGap;
+        int li = -1;
+        for (int i = 0; i < n; ++i) {
+            if (layerZ[i] <= zTip + 1e-9) li = i;
+            else break;
+        }
+        if (li < 0) continue;
+        std::vector<Vec2> samples{o.centroid};
+        for (int k = 0; k < 3; ++k) {
+            samples.push_back(o.tri[k]);
+            samples.push_back((o.tri[k] + o.tri[(k + 1) % 3]) * 0.5);
+        }
+        for (const auto& sp : samples) {
+            bool dup = false;
+            for (const auto& t : tipsAt[li])
+                if ((t.p - sp).length() < tipR * 1.2) { dup = true; break; }
+            if (!dup) {
+                Branch br;
+                br.p = sp;
+                br.r = tipR;
+                tipsAt[li].push_back(br);
+            }
+        }
+    }
+
+    std::vector<std::vector<Branch>> branches(n);
+    std::vector<Branch> below;
+    int nextId = 1;
+
+    for (int i = n - 1; i >= 0; --i) {
+        double dz = (i + 1 < n) ? (layerZ[i + 1] - layerZ[i]) : layerH[i];
+        std::vector<Branch> cur;
+        cur.reserve(below.size());
+        for (const auto& b : below) {
+            Branch nb;
+            nb.p = b.p;
+            nb.r = b.r;
+            nb.id = b.id;
+            cur.push_back(nb);
+        }
+
+        // Lean branches toward a nearby branch so they merge smoothly.
+        for (int a = 0; a < (int)cur.size(); ++a) {
+            double bestD = mergeDist * 2.5 + cur[a].r;
+            int best = -1;
+            for (int b = 0; b < (int)cur.size(); ++b) {
+                if (a == b) continue;
+                if (std::abs(below[b].p.x - below[a].p.x) > bestD || std::abs(below[b].p.y - below[a].p.y) > bestD) continue;
+                double d = (below[b].p - below[a].p).length();
+                if (d < bestD) {
+                    bestD = d;
+                    best = b;
+                }
+            }
+            if (best >= 0) {
+                Vec2 dir = (below[best].p - below[a].p).normalized();
+                double step = std::min(bestD * 0.5, maxLean * dz);
+                cur[a].p = below[a].p + dir * step;
+            }
+        }
+
+        // New tips start at this layer.
+        for (const auto& t : tipsAt[i]) {
+            Branch nb;
+            nb.p = t.p;
+            nb.r = t.r;
+            nb.id = nextId++;
+            cur.push_back(nb);
+        }
+
+        // Merge branches that got close.
+        bool merged = true;
+        int guard = 0;
+        while (merged && guard++ < 8) {
+            merged = false;
+            for (int a = 0; a < (int)cur.size() && !merged; ++a) {
+                for (int b = a + 1; b < (int)cur.size(); ++b) {
+                    double d = (cur[a].p - cur[b].p).length();
+                    if (d < mergeDist + cur[a].r + cur[b].r) {
+                        double wa = cur[a].r * cur[a].r, wb = cur[b].r * cur[b].r;
+                        Vec2 np = (cur[a].p * wa + cur[b].p * wb) / (wa + wb);
+                        double nr = std::sqrt(wa + wb) * (slim ? 0.85 : 1.0);
+                        int keep = cur[a].id;
+                        Branch nb;
+                        nb.p = np;
+                        nb.r = nr;
+                        nb.id = keep;
+                        cur[a] = nb;
+                        cur.erase(cur.begin() + b);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Avoid the model: push branches out of the grown model outline.
+        Paths2 grown;
+        if (!contours[i].empty()) grown = Polygons::offset(contours[i], xyGap);
+        std::vector<Branch> kept;
+        for (auto br : cur) {
+            if (slim) {
+                // Slim trees stay thin: keep the radius near the tip size.
+                br.r = std::min(br.r, tipR * 1.6);
+            }
+            double maxPush = 1.5 + maxLean * dz * 2.0;
+            Vec2 pos = br.p;
+            if (!findOutside(grown, pos, maxPush, 0.25 + (double)s.lineWidth * 0.5)) continue;
+            if (std::abs(pos.x) > bedHX || std::abs(pos.y) > bedHY) {
+                pos.x = Math::clamp(pos.x, -bedHX, bedHX);
+                pos.y = Math::clamp(pos.y, -bedHY, bedHY);
+                if (Polygons::pointInPaths(grown, pos)) continue;
+            }
+            br.p = pos;
+            kept.push_back(br);
+        }
+        cur = std::move(kept);
+
+        branches[i] = cur;
+        below = cur;
+        for (const auto& br : cur) output[i].push_back(circlePath(br.p, br.r));
+    }
+    return output;
+}
+
+bool pointInTriangleXY(const Path2& tri, Vec2 p) {
+    if (tri.size() < 3) return false;
+    Vec2 a = tri[0], b = tri[1], c = tri[2];
+    double d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+    double d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+    double d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+    bool neg = d1 < 0 || d2 < 0 || d3 < 0;
+    bool pos = d1 > 0 || d2 > 0 || d3 > 0;
+    return !(neg && pos);
+}
+
+} // namespace
+
+bool pointInPaths(const Paths2& outline, Vec2 p) { return Polygons::pointInPaths(outline, p); }
+
+int supportTypeIndex(const Settings& s) {
+    double r = std::nearbyint((double)s.supportType);
+    return (int)Math::clamp(r, 0.0, 3.0);
+}
+
+std::string supportTypeName(const Settings& s) {
+    static const std::string names[] = {"Grid", "Snug", "Tree organic", "Tree slim"};
+    return names[supportTypeIndex(s)];
+}
+
+bool isTree(const Settings& s) { return supportTypeIndex(s) >= 2; }
+
+std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vector<double>& layerZ,
+    const std::vector<double>& layerH, const std::vector<Paths2>& modelContours,
+    const std::vector<ModifierVolume>* modifiers, const std::vector<PaintRegion>* paints) {
+    int n = (int)layerZ.size();
+    std::vector<Paths2> empty(n);
+    if (!s.getBool("supportEnabled")) return empty;
+
+    int type = supportTypeIndex(s);
+    std::vector<Paths2> output = isTree(s)
+        ? generateTreeSupports(mesh, s, layerZ, layerH, modelContours, type == 3)
+        : generateNormalSupports(mesh, s, layerZ, modelContours, type == 1);
+
+    // Support enforcers from modifier volumes: full XY footprint from the bed up to the volume top.
+    if (modifiers != nullptr) {
+        for (const auto& mv : *modifiers) {
+            if (mv.kind != ModifierKind::SupportEnforcer || mv.mesh.empty()) continue;
+            Aabb mb = mv.mesh.bounds();
+            if (!mb.valid()) continue;
+            Paths2 foot;
+            for (int k = 0; k < 5; ++k) {
+                double z = mb.min.z + (mb.max.z - mb.min.z) * (k + 0.5) / 5.0;
+                auto sl = MeshOps::sliceAtZ(mv.mesh, z);
+                foot.insert(foot.end(), sl.loops.begin(), sl.loops.end());
+            }
+            if (foot.empty()) continue;
+            foot = Polygons::unite(foot);
+            for (int i = 0; i < n && layerZ[i] <= mb.max.z + 1e-6; ++i)
+                output[i].insert(output[i].end(), foot.begin(), foot.end());
+        }
+    }
+    // Painted enforcers: columns from the bed up to the lowest overhang above the painted point.
+    if (paints != nullptr && !paints->empty()) {
+        auto oh = collectOverhangTriangles(mesh, s);
+        for (const auto& pr : *paints) {
+            if (pr.blocker) continue;
+            for (const auto& pt : pr.points) {
+                double contactZ = std::numeric_limits<double>::max();
+                for (const auto& o : oh) {
+                    if (!pointInTriangleXY(o.tri, pt)) continue;
+                    double z = o.zMin;
+                    if (z < contactZ) contactZ = z;
+                }
+                if (contactZ == std::numeric_limits<double>::max()) continue;
+                Path2 circle = circlePath(pt, std::max(0.5, pr.radius));
+                for (int i = 0; i < n && layerZ[i] <= contactZ - (double)s.supportZGap + 1e-9; ++i)
+                    output[i].push_back(circle);
+            }
+        }
+    }
+    // Union with enforcers so the footprints are clean outlines.
+    for (int i = 0; i < n; ++i)
+        if (!output[i].empty()) output[i] = Polygons::unite(output[i]);
+
+    // Support blockers: modifier volumes (slice at the layer Z) and painted blocker strokes.
+    bool hasVolumeBlockers = false;
+    if (modifiers != nullptr)
+        for (const auto& m : *modifiers)
+            if (m.kind == ModifierKind::SupportBlocker && !m.mesh.empty()) { hasVolumeBlockers = true; break; }
+    bool hasPaintBlockers = false;
+    if (paints != nullptr)
+        for (const auto& p : *paints)
+            if (p.blocker) { hasPaintBlockers = true; break; }
+    if (hasVolumeBlockers || hasPaintBlockers) {
+        for (int i = 0; i < n; ++i) {
+            if (output[i].empty()) continue;
+            Paths2 block;
+            if (hasVolumeBlockers) {
+                for (const auto& mv : *modifiers) {
+                    if (mv.kind != ModifierKind::SupportBlocker || mv.mesh.empty()) continue;
+                    auto sl = MeshOps::sliceAtZ(mv.mesh, layerZ[i]);
+                    block.insert(block.end(), sl.loops.begin(), sl.loops.end());
+                }
+            }
+            if (hasPaintBlockers) {
+                for (const auto& pr : *paints) {
+                    if (!pr.blocker) continue;
+                    for (const auto& pt : pr.points) block.push_back(circlePath(pt, std::max(0.5, pr.radius)));
+                }
+            }
+            if (block.empty()) continue;
+            block = Polygons::unite(block);
+            output[i] = Polygons::difference(output[i], block);
+        }
+    }
+    return output;
+}
+
+} // namespace Supports
+} // namespace ss

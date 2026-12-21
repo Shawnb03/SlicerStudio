@@ -14,26 +14,26 @@ Status values:
   printer / interactive desktop) was not available to run them. Verified on Linux only
   where stated.
 
-Evidence of the last run on Linux (.NET SDK 10):
+Evidence of the last run on Linux (C++20, g++ 13.3, CMake/Ninja, Qt 6):
 
-- Core checks: **244 checks, 0 failures** (`dotnet run --project tests/SlicerStudio.Core.Tests -c Release`).
-- GUI self-test (offscreen, real Avalonia + Skia render): **21 checks, RESULT: PASS**.
-- Build: `dotnet build SlicerStudio.sln -c Release` succeeds.
+- Core checks: **244 checks, 0 failures** (`./build-cpp/SlicerStudioCoreTests`).
+- GUI self-test (offscreen Qt platform, OpenGL 2.0 offscreen render on Mesa llvmpipe): **21 checks, RESULT: PASS**.
+- Build: `cmake --build build-cpp` succeeds with the Qt 6 GUI (Core, Gui, Widgets, OpenGL, OpenGLWidgets).
 
 ## 1. Foundation decision and the OrcaSlicer attempt
 
-SlicerStudio is a new implementation in **C# / .NET 10**, not a fork:
+SlicerStudio is a new implementation in **C++20**, not a fork:
 
-- `src/SlicerStudio.Core` — slicing engine with no UI dependency (Clipper2 2.0.0 for 2D
-  offsets/booleans/triangulation, `System.IO.Compression` + `System.Xml.Linq` for 3MF,
-  `System.Text.Json` for projects and profiles). Contains `WorkSession`, the session layer
-  (models, processes, plates, modifiers, paint, snapshot/restore, multi-model slice merge,
-  G-code, project save/open), so the GUI stays thin and testable.
-- `src/SlicerStudio.App` — **Avalonia 11.3.24** desktop window laid out like Simplify3D
-  (WinExe, assembly name `SlicerStudio.exe`). Avalonia publishes a native win-x64 exe, and
-  its headless platform with a real Skia renderer runs the actual GUI on Linux for the
-  `--self-test` and `--screenshot` checks.
-- `tests/SlicerStudio.Core.Tests` — console test program (244 checks).
+- `src/core` (static library `slicerstudio_core`) — slicing engine with no UI dependency
+  (Clipper2 2.0.1 for 2D offsets/booleans/triangulation, miniz + TinyXML-2 for 3MF,
+  nlohmann/json for projects and profiles, cpp-httplib for the Duet API). Contains
+  `WorkSession`, the session layer (models, processes, plates, modifiers, paint,
+  snapshot/restore, multi-model slice merge, G-code, project save/open), so the GUI stays
+  thin and testable.
+- `src/app` — **Qt 6 Widgets** desktop window laid out like Simplify3D. The 3D viewport is
+  a custom **OpenGL 2.0** engine (GLSL 1.20 shaders, VBOs, `QOpenGLWidget` on a display,
+  offscreen FBO render through Qt/EGL for `--self-test` and `--screenshot`).
+- `tests/core_tests` — console test program (244 checks).
 
 **OrcaSlicer engine attempt (area 4).** The real engine was tried concretely: shallow clone of
 `SoftFever/OrcaSlicer` (commit `fdafbc2e`, 2026-12-20), read `README.md` / `build_linux.sh` /
@@ -44,7 +44,7 @@ development packages are installed (DBus, Boost, Eigen3, TBB, OpenSSL, CURL, Exp
 OpenGL, GLFW, cereal, NLopt, wxWidgets/GTK3, Python 3.12.13), and 4 cores / 7 GB RAM / 8 GB
 free disk cannot build the C++ superbuild. Exact commands, output, dependency list and what a
 real Orca engine would add: **[docs/orca-engine-notes.md](orca-engine-notes.md)**. No
-OrcaSlicer code was copied. SlicerStudio keeps its own C# engine; the engine is not faked
+OrcaSlicer code was copied. SlicerStudio keeps its own C++ engine; the engine is not faked
 and the work did not stall on it.
 
 ## 2. Area 1 — slicing depth
@@ -124,11 +124,11 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 
 | Requested item | State | Status |
 | --- | --- | --- |
-| Build script robust without a Windows machine | `scripts/build-windows.ps1`: checks `dotnet`, prints SDK list and install hints on failure, checks SDK major >= 10, restores/builds, runs core tests, publishes self-contained win-x64, checks PE header x64/PE32+, runs `--slice` smoke test and GUI `--self-test`, optional zip + Inno Setup | **Unverified** (not run on Windows; reviewed and kept to PowerShell 5.1 syntax) |
-| GitHub workflow robust | `.github/workflows/windows.yml`: 15 steps, `DOTNET_NOLOGO`/telemetry off env, explicit "Check that the .NET SDK 10 is active" step with install hints, NuGet cache, core tests, publish, PE check, smoke test, GUI self-test that asserts `RESULT: PASS`, no `FAIL`, and all four PNGs, zip, installer, artifact upload incl. new screenshots | **Unverified** (YAML parsed with PyYAML; not run on GitHub) |
-| Only the .NET SDK 10 needed; drop Qt references | No Qt, PySide, qmake or C++ in scripts, workflow, project files or requirements. `global.json` selects SDK 10.0.100 (`rollForward: latestFeature`). "Qt" appears only in this comparison as the reason OrcaSlicer was not built. | **Done** |
+| Build script robust without a Windows machine | `scripts/build-windows.ps1`: checks `cmake`, `ninja`, `cl` and Qt 6 (`-QtDir` / `QT_ROOT_DIR` / default `C:\Qt\...`), prints install hints on failure, configures and builds Release with CMake + Ninja, runs `SlicerStudioCoreTests.exe`, copies `SlicerStudio.exe` to `dist\SlicerStudio-win64-portable`, deploys with `windeployqt`, checks PE header x64/PE32+, runs `--slice` smoke test and GUI `--self-test`, optional zip + Inno Setup | **Unverified** (not run on Windows; reviewed and kept to PowerShell 5.1 syntax) |
+| GitHub workflow robust | `.github/workflows/windows.yml`: sets up MSVC x64 and Qt 6 (`jurplel/install-qt-action`), configures with CMake + Ninja, builds Release, core tests, `windeployqt` into the portable folder, PE check, smoke test, GUI self-test with `QT_OPENGL=software` that asserts `RESULT: PASS`, no `FAIL`, and all four PNGs, zip, installer, artifact upload incl. screenshots | **Unverified** (not run on GitHub) |
+| Windows build toolchain | C++20 with CMake + Ninja + MSVC 2022 + Qt 6 (Core, Gui, Widgets, OpenGL, OpenGLWidgets); third-party libraries are vendored in `third_party/`. The previous .NET/Avalonia sources were replaced by the C++ port. | **Done (Linux verified; Windows unverified)** |
 | Run the app self-test on the runner | Workflow step "GUI workflow self-test (offscreen mode)" runs `SlicerStudio.exe examples/table_overhang.stl --supports tree --z-contour auto --self-test build/smoke/selftest-report.txt` and checks the report and PNGs | **Unverified** (written; runner not run) |
-| Clear notes for .NET SDK install problems | README section 2 table (9 cases: missing dotnet, old SDK, NETSDK1045, global.json mismatch, x86/x64 conflict, NuGet/proxy, long paths, SmartScreen, Skia/fontconfig on Linux) + hints in the script and workflow | **Done** |
+| Clear notes for build problems | README section 2 + install hints in `scripts/build-windows.ps1` and the workflow for missing cmake, ninja, MSVC `cl` and Qt 6 (`QT_ROOT_DIR` / `-QtDir`) | **Done** |
 
 ## 7. Reference comparison — Simplify3D 6.0 layout and workflow
 
@@ -206,7 +206,7 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 
 | Area | Implemented | Limits / missing |
 | --- | --- | --- |
-| Language / platform | C# 13, .NET 10, `SlicerStudio.Core` (no UI), Avalonia 11.3.24 app, `global.json` for SDK 10 | Windows x64 publish and CI unverified. |
+| Language / platform | C++20, `src/core` static library (no UI), Qt 6 Widgets app (`src/app`), CMake + Ninja, vendored third-party libraries | Windows build and CI unverified for the C++ port. |
 | Mesh handling | Triangle soup, watertight check, signed volume, ray casting, slicing at Z, plane cut with cap | |
 | Mesh repair | Weld 0.001 mm, drop degenerate, BFS winding, flip negative-volume shells, fill holes with triangulated cap | Fails to fix self-intersections and non-manifold edges; holes must be closed boundary loops. |
 | Layer grid | Per-Z effective first-layer height and layer height (Z ranges, Settings modifiers, per-object overrides), Z-contour auto/manual, smoothing, trim last layer, bed height clip | Different layer heights on different models in one job share one preview layer index. |
@@ -227,8 +227,8 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 
 | Area | Implemented | Limits |
 | --- | --- | --- |
-| Framework | Avalonia 11.3.24 (Fluent dark theme overridden), WinExe `SlicerStudio`, Inter font | Interactive Windows use not run. |
-| 3D viewport | Software painter's-algorithm rendering: flat shading, 10 mm grid, bed outline, axes, selection box, orbit/pan/zoom, preset views, toolpath preview, heatmap, paint dabs, HUD, cursor coordinates | No GPU; no near-plane clipping; very large meshes are slow. |
+| Framework | Qt 6 Widgets (dark style sheet), `SlicerStudio` executable, system UI font | Interactive desktop use not run; `QOpenGLWidget` path unverified on a display. |
+| 3D viewport (OpenGL 2.0 engine) | OpenGL 2.0 with GLSL 1.20 shaders and VBO batches: per-vertex-colour lit meshes, 10 mm grid, bed outline, axes, selection box, orbit/pan/zoom, preset views, cached toolpath preview, heatmap, paint dabs, HUD overlay, cursor coordinates; `QOpenGLWidget` on a display, offscreen FBO render (Qt offscreen / EGL surfaceless) for `--screenshot` and `--self-test` | GL 2.0 feature set only (no VAO/texture arrays); very large meshes are slower than with modern GL. |
 | Picking / tools | Select, Move drag, Measure, Paint Support Enforcer/Blocker, Paint Seam, `Esc` cancel | No drag handles for rotate/scale. |
 | Settings editor | Auto-generated from 69 setting definitions (7 tabs), numeric editors with step/format, tooltips; override editor for 42 keys; Z-range list editor; Z-contour dialog; Cut dialog | No search box, no expert/simple filter, no per-setting reset. |
 | New dialogs | Printer & Filament Settings (save/load profiles), layout comparison window (4 columns) | Layout view is schematic, not a live demo; its render is self-tested. Dialog clicks not self-tested. |
@@ -241,16 +241,16 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 
 | Check | What it covers |
 | --- | --- |
-| `tests/SlicerStudio.Core.Tests` (244 checks, console program) | Everything from the previous 120 checks (STL/OBJ/3MF loaders, watertightness, volume, transforms/mirror, ray casting, plane cut cap, slicing and stitching, offset areas, cube slice, G-code markers, printer defaults, Duet vs Marlin fans, supports, Z contouring, 4 infill patterns, Z-range override, delta helpers, brim vs skirt, per-model overrides, session round trip) plus: 6 G-code flavours (header + fan commands), 9 infill patterns, 4 support types, support interface layers, seam nearest/aligned/rear/random and painted seam, ironing, fuzzy skin, scarf, gap fill, variable-width walls, modifier Settings zones, support blocker and enforcer volumes, painted support enforcers/blockers, mesh repair (hole fill, flipped normals), Z-range `layerHeight` layer spacing, arranger nesting and multi-plate projects, printer profiles, snapshot/restore. |
+| `tests/core_tests/main.cpp` (244 checks, console program `SlicerStudioCoreTests`) | Everything from the previous 120 checks (STL/OBJ/3MF loaders, watertightness, volume, transforms/mirror, ray casting, plane cut cap, slicing and stitching, offset areas, cube slice, G-code markers, printer defaults, Duet vs Marlin fans, supports, Z contouring, 4 infill patterns, Z-range override, delta helpers, brim vs skirt, per-model overrides, session round trip) plus: 6 G-code flavours (header + fan commands), 9 infill patterns, 4 support types, support interface layers, seam nearest/aligned/rear/random and painted seam, ironing, fuzzy skin, scarf, gap fill, variable-width walls, modifier Settings zones, support blocker and enforcer volumes, painted support enforcers/blockers, mesh repair (hole fill, flipped normals), Z-range `layerHeight` layer spacing, arranger nesting and multi-plate projects, printer profiles, snapshot/restore. |
 | `--slice` CLI smoke test | Headless slicing of `examples/table_overhang.stl` with tree supports and Z-contour; checks `;TYPE:Support`, perimeter, layer markers, start code. |
-| `--self-test` GUI workflow (offscreen, Avalonia headless + Skia) | 21 checks: load, slice, layer count, G-code export/content/markers/support moves, window PNG, save/reopen project, slice and export again, preview PNG, undo, redo, heatmap PNG, layout window PNG, profile save/load. Last result: `RESULT: PASS`. |
+| `--self-test` GUI workflow (offscreen Qt platform, OpenGL 2.0 offscreen FBO render on Mesa llvmpipe) | 21 checks: load, slice, layer count, G-code export/content/markers/support moves, window PNG, save/reopen project, slice and export again, preview PNG, undo, redo, heatmap PNG, layout window PNG, profile save/load. Last result: `RESULT: PASS`. |
 | `--screenshot` | Renders the real window offscreen (1500x950): prepare, heatmap, preview normal, preview tree, layout view. |
 | CI extra check (unverified) | PE header of `SlicerStudio.exe`: `PE\0\0`, machine `0x8664`, magic `0x20B`; self-test report `RESULT: PASS`; four PNGs. |
 | Not covered | Real Windows desktop interaction (mouse/keyboard with dialogs, paint strokes, drag), Windows publish/installer path, real printer output. |
 
 ## 13. Known limitations and what is still missing
 
-1. **Not built with OrcaSlicer** (blocked, see `docs/orca-engine-notes.md`). The C# engine is
+1. **Not built with OrcaSlicer** (blocked, see `docs/orca-engine-notes.md`). The C++ engine is
    compact; all new geometry features are reduced implementations as listed in area 1.
 2. **Supports** remain simpler than PrusaSlicer/OrcaSlicer organic supports; interface
    roofs use a footprint-shrink heuristic.
