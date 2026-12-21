@@ -1,7 +1,69 @@
 name: Windows x64 Build
-on: push
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 0.2.0
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+
 jobs:
-  build:
+  build-windows-x64:
+    name: Build SlicerStudio (Windows 11 x64)
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
     steps:
-      - run: echo hello
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Show .NET SDK version
+        run: dotnet --info
+
+      - name: Check that the .NET SDK 10 is active
+        run: |
+          $sdks = & dotnet --list-sdks
+          $sdks | ForEach-Object { Write-Host $_ }
+          $has10 = $false
+          foreach ($line in $sdks) { if ($line -match '^10\.') { $has10 = $true } }
+          if (-not $has10) {
+            throw @"
+          No .NET SDK 10 found. global.json asks for 10.0.100 with rollForward latestFeature.
+          Fixes: (1) check that setup-dotnet installed 10.0.x (dotnet --list-sdks);
+          (2) if setup-dotnet failed, install with the official script:
+              iwr https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+              ./dotnet-install.ps1 -Channel 10.0 -Architecture x64
+          (3) make sure no older global.json (dotnet-new / VS installs) shadows this one;
+          (4) x86 and x64 SDKs are separate: install the x64 SDK.
+          "@
+          }
+          $ver = & dotnet --version
+          Write-Host "Active .NET SDK: $ver"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json', 'Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore packages
+        run: dotnet restore SlicerStudio.sln
+
+      - name: Build (Release)
+        run: dotnet build SlicerStudio.sln -c Release --no-restore
