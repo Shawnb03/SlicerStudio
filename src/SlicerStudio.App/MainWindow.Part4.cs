@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
             Mi("Save Project As...", "Ctrl+Shift+S", () => _ = OnSaveProjectAsAsync()),
             Sep(),
             Mi("Export G-code...", "Ctrl+E", () => _ = OnExportGcodeAsync()),
+            Mi("Send G-code to Duet 3 6HC...", null, () => _ = OnDuetAsync()),
             Sep(),
             Mi("Exit", "Alt+F4", Close),
         };
@@ -81,6 +82,7 @@ public sealed partial class MainWindow : Window
         var tools = new[]
         {
             Mi("Printer & Filament Settings...", null, () => _ = OnPrinterProfileAsync()),
+            Mi("Duet 3 6HC (SBC) Connection...", null, () => _ = OnDuetAsync()),
             Sep(),
             Mi("Process Settings...", "Ctrl+Shift+P", () => _ = OnEditProcessAsync()),
             Mi("Z-Axis Contouring...", null, () => _ = OnEditZContourAsync()),
@@ -262,6 +264,20 @@ public sealed partial class MainWindow : Window
         };
         _processList.SelectionChanged += (_, _) => OnProcessRowChanged();
         _processList.DoubleTapped += (_, _) => _ = OnEditProcessAsync();
+        _processList.ContextFlyout = BuildProcessContextMenu();
+        _processList.ContextRequested += (s, e) =>
+        {
+            if (e.TryGetPosition(_processList, out Point pos))
+            {
+                var hit = _processList.InputHitTest(pos) as Visual;
+                var item = hit?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+                if (item != null)
+                {
+                    int idx = _processList.IndexFromContainer(item);
+                    if (idx >= 0) _processList.SelectedIndex = idx;
+                }
+            }
+        };
         Grid.SetRow(_processList, 6);
         grid.Children.Add(_processList);
 
@@ -269,7 +285,7 @@ public sealed partial class MainWindow : Window
         var addProcBtn = SmallBtn("Add...", () => _ = OnAddProcessAsync());
         var dupProcBtn = SmallBtn("Duplicate", OnDuplicateProcess);
         var remProcBtn = SmallBtn("Remove", () => _ = OnRemoveProcessAsync());
-        var editProcBtn = SmallBtn("Edit Settings...", () => _ = OnEditProcessAsync());
+        var editProcBtn = SmallBtn("Edit Process...", () => _ = OnEditProcessAsync());
         var zBtn = SmallBtn("Z-Contour...", () => _ = OnEditZContourAsync());
         Grid.SetColumn(dupProcBtn, 1);
         Grid.SetRow(remProcBtn, 1);
