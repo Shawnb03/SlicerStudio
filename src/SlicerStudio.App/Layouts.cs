@@ -85,7 +85,7 @@ public sealed class LayoutCompareWindow : Window
                 Boxes = new[]
                 {
                     (0.0, 0.0, 240.0, 20.0, C("#3a4150"), "Tabs: Prepare | Preview | Device | Project | Calibration"),
-                    (0.0, 22.0, 56.0, 218.0, C("#2f5d8a"), "Object\nlist,\nAdd,\nAuto\norien,\nArrange"),
+                    (0.0, 22.0, 56.0, 218.0, C("#2f5d8a"), "Object\nlist,\nAdd,\nAuto\norient,\nArrange"),
                     (58.0, 22.0, 90.0, 152.0, C("#22314a"), "3D plate\n+\nseam / support /\nheight painting"),
                     (58.0, 176.0, 90.0, 64.0, C("#2a3346"), "Preview:\nlayer slider,\nhorizontal + vertical\nmove slider"),
                     (150.0, 22.0, 90.0, 218.0, C("#3a4256"), "Process,\nFilament,\nPrinter,\nSupport,\nSpeed,\nCalibration"),
