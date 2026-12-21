@@ -50,7 +50,23 @@ jobs:
           cmake -S . -B build-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Release)
-        run: cmake --build build-cpp --parallel
+        run: |
+          New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
+          cmake --build build-cpp --parallel 2>&1 | Tee-Object -FilePath build-cpp-build.log
+          $code = $LASTEXITCODE
+          Select-String -Path build-cpp-build.log -Pattern "error C[0-9]+|fatal error|error LNK|FAILED:|ninja: build stopped" | Select-Object -First 120 | ForEach-Object { $_.Line } | Set-Content build/smoke/build-errors.txt
+          if ($code -ne 0) {
+            Write-Host "--- build errors ---"
+            Get-Content build/smoke/build-errors.txt
+            exit $code
+          }
+
+      - name: Upload build errors (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-errors
+          path: build/smoke/build-errors.txt
 
       - name: Run core unit tests
         run: |
