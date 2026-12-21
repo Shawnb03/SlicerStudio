@@ -67,3 +67,54 @@ jobs:
 
       - name: Build (Release)
         run: dotnet build SlicerStudio.sln -c Release --no-restore
+
+      - name: Run core unit tests
+        run: dotnet run --project tests/SlicerStudio.Core.Tests/SlicerStudio.Core.Tests.csproj -c Release --no-build
+
+      - name: Publish self-contained win-x64 build
+        run: dotnet publish src/SlicerStudio.App/SlicerStudio.App.csproj -c Release -r win-x64 --self-contained true -o dist/SlicerStudio-win64-portable
+
+      - name: Check that SlicerStudio.exe is a 64-bit (x64) Windows binary
+        run: |
+          $exe = "dist/SlicerStudio-win64-portable/SlicerStudio.exe"
+          if (-not (Test-Path $exe)) { throw "SlicerStudio.exe was not published." }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          $sig = [System.Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          $magic = [BitConverter]::ToUInt16($bytes, $peOffset + 24)
+          Write-Host ("PE signature: {0}; machine: 0x{1:X4}; optional header magic: 0x{2:X4}" -f $sig, $machine, $magic)
+          if ($sig -ne "PE`0`0") { throw "Not a valid PE file." }
+          if ($machine -ne 0x8664) { throw ("Not an x64 binary (machine 0x{0:X4})." -f $machine) }
+          if ($magic -ne 0x20B) { throw ("Not a PE32+ (64-bit) image (magic 0x{0:X4})." -f $magic) }
+          Write-Host "OK: SlicerStudio.exe is a 64-bit x64 PE32+ binary."
+
+      - name: Headless slice smoke test (tree supports + Z-axis contouring)
+        run: |
+          New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
+          $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
+          $argList = @("examples/table_overhang.stl", "--slice", "-o", "build/smoke/table.gcode", "--supports", "tree", "--z-contour", "auto", "--infill", "20")
+          $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Headless slice failed with exit code $($p.ExitCode)." }
+          $g = Get-Content "build/smoke/table.gcode" -Raw
+          if ($g -notmatch ";TYPE:Support") { throw "G-code has no support moves." }
+          if ($g -notmatch ";TYPE:PerimeterOuter") { throw "G-code has no perimeter moves." }
+          if ($g -notmatch ";LAYER:0") { throw "G-code has no layer markers." }
+          if ($g -notmatch "G28") { throw "G-code has no start sequence." }
+          Write-Host ("Headless slice OK: {0} bytes of G-code." -f (Get-Item "build/smoke/table.gcode").Length)
+
+      - name: GUI workflow self-test (offscreen mode)
+        run: |
+          New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
+          $exe = (Resolve-Path "dist/SlicerStudio-win64-portable/SlicerStudio.exe").Path
+          $argList = @("examples/table_overhang.stl", "--supports", "tree", "--z-contour", "auto", "--self-test", "build/smoke/selftest-report.txt")
+          $p = Start-Process -FilePath $exe -ArgumentList $argList -Wait -PassThru
+          if (Test-Path "build/smoke/selftest-report.txt") { Get-Content "build/smoke/selftest-report.txt" }
+          if ($p.ExitCode -ne 0) { throw "GUI self-test failed with exit code $($p.ExitCode)." }
+          $report = Get-Content "build/smoke/selftest-report.txt" -Raw
+          if ($report -notmatch "RESULT: PASS") { throw "GUI self-test report does not say RESULT: PASS." }
+          if ($report -match "FAIL") { throw "GUI self-test report has a FAIL line." }
+          foreach ($png in @("selftest.png", "selftest-preview.png", "selftest-heatmap.png", "selftest-layouts.png")) {
+            if (-not (Test-Path "build/smoke/$png")) { throw "GUI self-test did not write build/smoke/$png." }
+            Write-Host ("OK: selftest image {0} ({1} bytes)" -f $png, (Get-Item "build/smoke/$png").Length)
+          }
