@@ -11,8 +11,8 @@ permissions:
 
 env:
   VERSION: 0.2.0
-  QT_VERSION: '6.5.3'
-  QT_ARCH: 'win64_msvc2019_64'
+  QT_VERSION: '6.8.3'
+  QT_ARCH: 'win64_msvc2022_64'
 
 jobs:
   build-windows-x64:
@@ -31,7 +31,7 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Qt 6 (MSVC 2019 64-bit)
+      - name: Install Qt 6 (MSVC 2022 64-bit)
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
