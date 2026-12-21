@@ -1,0 +1,38 @@
+# Build folders
+/bin/
+/obj/
+/build/
+/build-*/
+/out/
+/dist/
+TestResults/
+*.binlog
+
+# Visual Studio / .NET
+.vs/
+.vscode/
+*.user
+*.suo
+*.userprefs
+*.cache
+project.lock.json
+*.nuget.g.props
+*.nuget.g.targets
+
+# Editor
+.idea/
+*.autosave
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+
+# Temporary test outputs
+*.gcode
+*.selftest
+*_assets/
+selftest*.png
