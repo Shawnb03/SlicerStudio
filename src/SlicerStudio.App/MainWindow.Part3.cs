@@ -338,7 +338,7 @@ public sealed partial class MainWindow : Window
         {
             // Real nesting: rotation (0/90/180/270) and shelf packing (see Arranger).
             List<Arranger.Placement> placed = _session.ArrangeObjects(5.0);
-            Status("Nested " + Arranger.Describe(placed, _session.ActiveProcessSettings(), _session.Helper_Nothing()).TrimEnd('.') + ".");
+            Status("Nested " + Arranger.Describe(placed, _session.ActiveProcessObj.Settings.bedSizeX, _session.ActiveProcessObj.Settings.bedSizeY) + ".");
         }
         UpdateTransformPanel();
         InvalidateSlice();
