@@ -307,7 +307,14 @@ QWidget* MainWindow::buildLeftPanel() {
     modelBtns->addWidget(smallBtn(QStringLiteral("Duplicate"), [this]() { onDuplicateObject(); }), 0, 1);
     modelBtns->addWidget(smallBtn(QStringLiteral("Delete"), [this]() { onDeleteObject(); }), 1, 0);
     modelBtns->addWidget(smallBtn(QStringLiteral("Object Settings..."), [this]() { onEditObjectOverrides(); }), 1, 1);
+    QPushButton* arrangeBtn = smallBtn(QStringLiteral("Auto Arrange"), [this]() { onCenterArrange(); });
+    arrangeBtn->setToolTip(QStringLiteral("Centre and nest all models on the active plate (Ctrl+R)."));
+    modelBtns->addWidget(arrangeBtn, 2, 0, 1, 2);
     lay->addLayout(modelBtns);
+
+    autoArrange_ = new QCheckBox(QStringLiteral("Auto arrange when models are added"));
+    autoArrange_->setToolTip(QStringLiteral("Arrange the active plate after Import or Duplicate."));
+    lay->addWidget(autoArrange_);
 
     // Plate selector (multi-plate projects).
     QHBoxLayout* plateBar = new QHBoxLayout();
@@ -622,6 +629,8 @@ QWidget* MainWindow::buildToolBar() {
         QStringLiteral("Cut the selected model with a plane."), [this]() { onCut(); }), 0, Qt::AlignHCenter);
     lay->addWidget(makeToolButton(QStringLiteral("Place on Bed"), QStringLiteral("bed"),
         QStringLiteral("Drop the selected model to the bed (Ctrl+T)."), [this]() { onPlaceOnBed(); }), 0, Qt::AlignHCenter);
+    lay->addWidget(makeToolButton(QStringLiteral("Arrange"), QStringLiteral("arrange"),
+        QStringLiteral("Auto arrange: centre and nest all models on the active plate (Ctrl+R)."), [this]() { onCenterArrange(); }), 0, Qt::AlignHCenter);
 
     actMeasure_ = makeToolToggle(QStringLiteral("Measure"), QStringLiteral("measure"),
         QStringLiteral("Click two points on the model or the bed."), [this](bool on) {
@@ -911,15 +920,21 @@ bool MainWindow::loadModel(const std::string& path, bool select) {
 
     const ss::Settings& s = session_.activeProcessObj().settings;
     ss::Vec3 sz = o->mesh.bounds().size();
+    QString msg;
     if (sz.x > (double)s.bedSizeX || sz.y > (double)s.bedSizeY || sz.z > (double)s.bedSizeZ) {
-        status(QStringLiteral("Loaded %1. Note: the model (%2 x %3 x %4 mm) is larger than the bed (%5 x %6 x %7 mm). Use Scale or Cut to fit it.")
+        msg = QStringLiteral("Loaded %1. Note: the model (%2 x %3 x %4 mm) is larger than the bed (%5 x %6 x %7 mm). Use Scale or Cut to fit it.")
             .arg(dirName(path)).arg(sz.x, 0, 'f', 1).arg(sz.y, 0, 'f', 1).arg(sz.z, 0, 'f', 1)
-            .arg((double)s.bedSizeX, 0, 'f', 0).arg((double)s.bedSizeY, 0, 'f', 0).arg((double)s.bedSizeZ, 0, 'f', 0));
+            .arg((double)s.bedSizeX, 0, 'f', 0).arg((double)s.bedSizeY, 0, 'f', 0).arg((double)s.bedSizeZ, 0, 'f', 0);
     } else {
-        status(QStringLiteral("Loaded %1 (%2 triangles, %3 x %4 x %5 mm).")
+        msg = QStringLiteral("Loaded %1 (%2 triangles, %3 x %4 x %5 mm).")
             .arg(dirName(path)).arg((int)o->mesh.triangles.size())
-            .arg(sz.x, 0, 'f', 1).arg(sz.y, 0, 'f', 1).arg(sz.z, 0, 'f', 1));
+            .arg(sz.x, 0, 'f', 1).arg(sz.y, 0, 'f', 1).arg(sz.z, 0, 'f', 1);
     }
+    if (autoArrange_ && autoArrange_->isChecked()) {
+        QString summary;
+        if (arrangeActivePlate(&summary)) msg += QStringLiteral(" ") + summary;
+    }
+    status(msg);
     return true;
 }
 
@@ -1019,30 +1034,37 @@ void MainWindow::onCenterOnBed() {
     updateTitle();
 }
 
-void MainWindow::onCenterArrange() {
+bool MainWindow::arrangeActivePlate(QString* summary) {
     std::vector<int> vis;
     for (int i = 0; i < (int)session_.objects.size(); ++i) {
         const ss::SceneObject& o = session_.objects[i];
         if (o.visible && o.plateIndex == session_.activePlate) vis.push_back(i);
     }
-    if (vis.empty()) return;
-    pushUndo();
+    if (vis.empty()) return false;
     for (int i : vis) session_.objects[i].placeOnBed();
     if (vis.size() == 1) {
         session_.objects[vis[0]].centerOnBed();
-        status(QStringLiteral("Centred the model on the bed."));
+        if (summary) *summary = QStringLiteral("Centred the model on the bed.");
     } else {
         // Real nesting: rotation (0/90/180/270) and shelf packing (see Arranger).
         std::vector<ss::Arranger::Placement> placed = session_.arrangeObjects(5.0);
         const ss::Settings& s = session_.activeProcessObj().settings;
-        status(QStringLiteral("Nested %1.")
-            .arg(qs(ss::Arranger::describe(placed, (double)s.bedSizeX, (double)s.bedSizeY))));
+        if (summary)
+            *summary = QStringLiteral("Nested %1.")
+                .arg(qs(ss::Arranger::describe(placed, (double)s.bedSizeX, (double)s.bedSizeY)));
     }
     updateTransformPanel();
     invalidateSlice();
     viewport_->refresh();
     session_.modified = true;
     updateTitle();
+    return true;
+}
+
+void MainWindow::onCenterArrange() {
+    pushUndo();
+    QString summary;
+    if (arrangeActivePlate(&summary)) status(summary);
 }
 
 void MainWindow::onMirror(int axis) {
@@ -1115,6 +1137,10 @@ void MainWindow::onDuplicateObject() {
     viewport_->refresh();
     session_.modified = true;
     updateTitle();
+    if (autoArrange_ && autoArrange_->isChecked()) {
+        QString summary;
+        if (arrangeActivePlate(&summary)) status(summary);
+    }
 }
 
 void MainWindow::assignProcess(int objIndex, int procIdx) {

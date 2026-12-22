@@ -18,6 +18,7 @@ struct Placement {
     double x = 0, y = 0;        // new bed position (bed centre = 0,0)
     double width = 0, depth = 0; // footprint after rotation
     double minX = 0, minY = 0, maxX = 0, maxY = 0; // placed footprint (world)
+    bool placed = false;       // true when the object fits on the bed
 };
 
 std::vector<Placement> arrange(const std::vector<SceneObject*>& objects, double bedX, double bedY, double gap = 5.0);

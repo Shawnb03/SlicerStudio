@@ -80,6 +80,7 @@ private:
     void onPlaceOnBed();
     void onCenterOnBed();
     void onCenterArrange();
+    bool arrangeActivePlate(QString* summary = nullptr);
     void onMirror(int axis);
     void onResetTransform();
     void onDeleteObject();
@@ -184,6 +185,7 @@ private:
     QDoubleSpinBox* rot_[3] = {nullptr, nullptr, nullptr};
     QDoubleSpinBox* scale_[3] = {nullptr, nullptr, nullptr};
     QCheckBox* uniform_ = nullptr;
+    QCheckBox* autoArrange_ = nullptr;
     QCheckBox* showModelCheck_ = nullptr;
     QPushButton* overridesBtn_ = nullptr;
     QListWidget* modelsList_ = nullptr;

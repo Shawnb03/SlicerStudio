@@ -117,6 +117,7 @@ std::vector<Placement> arrange(const std::vector<SceneObject*>& objects, double 
             placement.maxX = pb.max.x;
             placement.maxY = pb.max.y;
             placement.rotationZ = bestRot;
+            placement.placed = true;
             cursorX += bestW + gap;
             result.push_back(placement);
         } else {
@@ -132,6 +133,35 @@ std::vector<Placement> arrange(const std::vector<SceneObject*>& objects, double 
             placement.maxY = wb.max.y;
             placement.rotationZ = 0.0;
             result.push_back(placement);
+        }
+    }
+
+    // Centre the packed layout on the bed, but keep every model inside the bed.
+    bool any = false;
+    double loX = 0, hiX = 0, loY = 0, hiY = 0;
+    for (const auto& p : result) {
+        if (!p.placed) continue;
+        if (!any) {
+            loX = p.minX; hiX = p.maxX; loY = p.minY; hiY = p.maxY; any = true;
+        } else {
+            loX = std::min(loX, p.minX); hiX = std::max(hiX, p.maxX);
+            loY = std::min(loY, p.minY); hiY = std::max(hiY, p.maxY);
+        }
+    }
+    if (any) {
+        double shiftX = -(loX + hiX) * 0.5;
+        double shiftY = -(loY + hiY) * 0.5;
+        shiftX = std::max(-hx - loX, std::min(hx - hiX, shiftX));
+        shiftY = std::max(-hy - loY, std::min(hy - hiY, shiftY));
+        if (std::abs(shiftX) > 1e-9 || std::abs(shiftY) > 1e-9) {
+            for (auto& p : result) {
+                if (!p.placed) continue;
+                p.object->position.x += shiftX;
+                p.object->position.y += shiftY;
+                p.x += shiftX; p.y += shiftY;
+                p.minX += shiftX; p.maxX += shiftX;
+                p.minY += shiftY; p.maxY += shiftY;
+            }
         }
     }
     return result;

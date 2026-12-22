@@ -94,6 +94,11 @@ void drawGlyph(QPainter& p, const QString& name, double stroke) {
         line(p, 36, 8, 16, 32);
         circle(p, 14, 37, 4.5);
         circle(p, 34, 37, 4.5);
+    } else if (name == QLatin1String("arrange")) {
+        rect(p, 8, 8, 14, 14);
+        rect(p, 26, 8, 14, 14);
+        rect(p, 8, 26, 14, 14);
+        rect(p, 26, 26, 14, 14);
     } else if (name == QLatin1String("bed")) {
         line(p, 8, 38, 40, 38);
         line(p, 24, 8, 24, 30);
