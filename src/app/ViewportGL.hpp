@@ -106,6 +106,8 @@ private:
     void paintAt(const QPointF& pos);
     void buildBatches(std::vector<VtxBatch>& out) const;
     void markDirty();
+    // Requests a repaint of the GL widget (desktop) and of the fallback widget.
+    void redraw();
 
     std::vector<ss::SceneObject>* objects_ = nullptr;
     int selected_ = -1;

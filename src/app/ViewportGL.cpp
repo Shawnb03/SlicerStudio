@@ -178,6 +178,53 @@ void drawBatches(GL2Api& api, GLuint program, GLuint vbo, GLint uMVP,
     api.useProgram(0);
 }
 
+// Same draw as drawBatches, but the vertices of all batches are packed into one VBO and
+// uploaded only when the scene changes (uploadNeeded). Camera moves then draw from the
+// existing buffer without any CPU-to-GPU copy.
+void drawBatchesCached(GL2Api& api, GLuint program, GLuint vbo, GLint uMVP,
+    const std::vector<VtxBatch>& batches, const std::vector<GLsizei>& firsts,
+    const std::vector<Vtx>& packed, bool& uploadNeeded, const float mvp[16], float dpr) {
+    static const float identity[16] = {
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1
+    };
+    api.bindBuffer(GL_ARRAY_BUFFER, vbo);
+    if (uploadNeeded) {
+        api.bufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(packed.size() * sizeof(Vtx)),
+            packed.empty() ? nullptr : packed.data(), GL_DYNAMIC_DRAW);
+        uploadNeeded = false;
+    }
+    api.useProgram(program);
+    api.enableVertexAttribArray(0);
+    api.enableVertexAttribArray(1);
+    api.enable(GL_BLEND);
+    api.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    api.depthFunc(GL_LEQUAL);
+    for (size_t i = 0; i < batches.size(); ++i) {
+        const VtxBatch& b = batches[i];
+        if (b.v.empty()) continue;
+        api.uniformMatrix4fv(uMVP, 1, GL_FALSE, b.screenSpace ? identity : mvp);
+        float w = (float)(b.width * dpr);
+        if (w < 1.0f) w = 1.0f;
+        api.lineWidth(w);
+        if (b.depthTest) {
+            api.enable(GL_DEPTH_TEST);
+            api.depthMask(GL_TRUE);
+        } else {
+            api.disable(GL_DEPTH_TEST);
+            api.depthMask(GL_FALSE);
+        }
+        api.vertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(Vtx), (const void*)offsetof(Vtx, x));
+        api.vertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(Vtx), (const void*)offsetof(Vtx, r));
+        api.drawArrays(b.mode, firsts[i], (GLsizei)b.v.size());
+    }
+    api.depthMask(GL_TRUE);
+    api.disable(GL_DEPTH_TEST);
+    api.disableVertexAttribArray(0);
+    api.disableVertexAttribArray(1);
+    api.bindBuffer(GL_ARRAY_BUFFER, 0);
+    api.useProgram(0);
+}
+
 int firstIndexOfLayer(const std::vector<ss::ToolMove>& moves, int layer) {
     int lo = 0, hi = (int)moves.size();
     while (lo < hi) {
@@ -368,6 +415,9 @@ struct Viewport::GLCtx {
     GLint uMVP = -1;
     bool resources = false;
     std::vector<VtxBatch> batches;
+    std::vector<Vtx> packed;
+    std::vector<GLsizei> firsts;
+    bool uploadNeeded = true;
 };
 
 // Inner QOpenGLWidget that hosts the OpenGL 2.0 context on desktop platforms. Mouse and
@@ -441,7 +491,8 @@ void Viewport::resizeEvent(QResizeEvent* e) {
     if (glView_) glView_->setGeometry(rect());
     viewW_ = width();
     viewH_ = height();
-    update();
+    dirty_ = true;
+    redraw();
 }
 
 QColor Viewport::featureColor(ss::Feature f) {
@@ -464,6 +515,10 @@ QColor Viewport::featureColor(ss::Feature f) {
 
 void Viewport::markDirty() {
     dirty_ = true;
+    redraw();
+}
+
+void Viewport::redraw() {
     if (glView_) glView_->update();
     update();
 }
@@ -493,7 +548,7 @@ void Viewport::setTool(ViewTool t) {
     else if (t == ViewTool::Measure || t == ViewTool::PaintSupport || t == ViewTool::PaintSeam) setCursor(Qt::CrossCursor);
     else setCursor(Qt::ArrowCursor);
     if (glView_) glView_->setCursor(cursor());
-    update();
+    redraw();
 }
 
 void Viewport::setOverhangHeat(bool on, double thresholdAngleDeg) {
@@ -546,7 +601,7 @@ void Viewport::setFeatureVisible(ss::Feature f, bool v) {
 void Viewport::clearMeasure() {
     measure_.clear();
     if (measureChanged) measureChanged(QString());
-    update();
+    redraw();
 }
 
 void Viewport::resetView() {
@@ -555,7 +610,7 @@ void Viewport::resetView() {
     pitch_ = 27.0;
     distance_ = std::max(bed_.x, bed_.y) * 1.75 + 40.0;
     updateCameraBasis();
-    update();
+    redraw();
 }
 
 void Viewport::frameBounds(const ss::Aabb& b) {
@@ -565,13 +620,13 @@ void Viewport::frameBounds(const ss::Aabb& b) {
     double r = std::max(s.x, std::max(s.y, s.z));
     distance_ = std::max(40.0, r * 2.3 + 50.0);
     updateCameraBasis();
-    update();
+    redraw();
 }
 
-void Viewport::viewIso() { yaw_ = -55.0; pitch_ = 28.0; updateCameraBasis(); update(); }
-void Viewport::viewTop() { yaw_ = -90.0; pitch_ = 89.0; updateCameraBasis(); update(); }
-void Viewport::viewFront() { yaw_ = -90.0; pitch_ = 2.0; updateCameraBasis(); update(); }
-void Viewport::viewRight() { yaw_ = 0.0; pitch_ = 2.0; updateCameraBasis(); update(); }
+void Viewport::viewIso() { yaw_ = -55.0; pitch_ = 28.0; updateCameraBasis(); redraw(); }
+void Viewport::viewTop() { yaw_ = -90.0; pitch_ = 89.0; updateCameraBasis(); redraw(); }
+void Viewport::viewFront() { yaw_ = -90.0; pitch_ = 2.0; updateCameraBasis(); redraw(); }
+void Viewport::viewRight() { yaw_ = 0.0; pitch_ = 2.0; updateCameraBasis(); redraw(); }
 
 void Viewport::updateCameraBasis() {
     double yaw = yaw_ * ss::Math::PI / 180.0;
@@ -907,11 +962,12 @@ void Viewport::initGLWidget() {
 void Viewport::resizeGLWidget(int, int) {
     viewW_ = width();
     viewH_ = height();
-    update();
+    dirty_ = true;
+    redraw();
 }
 
 void Viewport::paintGLWidget() {
-    if (!glctx_ || !glctx_->api.valid || !glctx_->resources) return;
+    if (!glctx_ || !glctx_->api.valid || !glctx_->resources || !glView_) return;
     GL2Api& api = glctx_->api;
     const double dpr = devicePixelRatioF();
     const int fbW = std::max(1, (int)(width() * dpr));
@@ -922,24 +978,33 @@ void Viewport::paintGLWidget() {
 
     if (dirty_) {
         buildBatches(glctx_->batches);
+        glctx_->packed.clear();
+        glctx_->firsts.clear();
+        for (const VtxBatch& b : glctx_->batches) {
+            glctx_->firsts.push_back((GLsizei)glctx_->packed.size());
+            glctx_->packed.insert(glctx_->packed.end(), b.v.begin(), b.v.end());
+        }
+        glctx_->uploadNeeded = true;
         dirty_ = false;
     }
 
+    float mvp[16];
+    computeViewProj(mvp, width(), height());
+
+    // QPainter and raw OpenGL 2.0 calls must be separated with beginNativePainting() /
+    // endNativePainting() so the paint engine keeps its state.
+    QPainter p(glView_);
+    p.beginNativePainting();
     api.viewport(0, 0, fbW, fbH);
     api.clearColor(18 / 255.0f, 20 / 255.0f, 26 / 255.0f, 1.0f);
     api.depthMask(GL_TRUE);
     api.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    float mvp[16];
-    computeViewProj(mvp, width(), height());
-    drawBatches(api, glctx_->program, glctx_->vbo, glctx_->uMVP, glctx_->batches, mvp, (float)dpr);
-
-    if (glView_) {
-        QPainter p(glView_);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        paintOverlay(p, width(), height());
-        p.end();
-    }
+    drawBatchesCached(api, glctx_->program, glctx_->vbo, glctx_->uMVP, glctx_->batches,
+        glctx_->firsts, glctx_->packed, glctx_->uploadNeeded, mvp, (float)dpr);
+    p.endNativePainting();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    paintOverlay(p, width(), height());
+    p.end();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1320,13 +1385,13 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
             double scale = distance_ * std::tan(kFov * ss::Math::PI / 360.0) * 2.0 / h;
             target_ = target_ - right_ * (dx * scale) + up_ * (dy * scale);
             updateCameraBasis();
-            update();
+            redraw();
         } else if (dragOrbit_ && dragging_) {
             yaw_ -= dx * 0.4;
             pitch_ += dy * 0.35;
             pitch_ = ss::Math::clamp(pitch_, -20.0, 89.5);
             updateCameraBasis();
-            update();
+            redraw();
         } else if (dragObject_ && objects_ && selected_ >= 0 && selected_ < (int)objects_->size()) {
             ss::Vec3 origin, dir;
             screenToRay(pos, origin, dir);
@@ -1409,7 +1474,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
                         .arg(hit.z, 0, 'f', 2));
                 }
             }
-            update();
+            redraw();
         }
         return;
     }
@@ -1443,7 +1508,7 @@ void Viewport::wheelEvent(QWheelEvent* e) {
     distance_ *= std::pow(0.88, steps);
     distance_ = ss::Math::clamp(distance_, 20.0, 5000.0);
     updateCameraBasis();
-    update();
+    redraw();
     e->accept();
 }
 
