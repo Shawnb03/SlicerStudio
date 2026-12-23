@@ -309,6 +309,18 @@ static void testSliceCube() {
     check(g.find("; g-code flavour: Duet RRF 3") != std::string::npos, "gcode header names the Duet flavour");
     check(g.find("M106 P0 S1.00") != std::string::npos, "Duet fan command uses P0 and S0..1");
     check(g.find("M106 S255") == std::string::npos, "Duet output has no Marlin fan value");
+    check(g.find("M140 S60 ; set bed temperature") != std::string::npos, "Duet start sets bed temperature");
+    check(g.find("G10 P0 R210 S210") != std::string::npos, "Duet start sets tool 0 temperature with G10");
+    check(g.find("T0 ; select tool 0") != std::string::npos, "Duet start selects tool 0");
+    check(g.find("M190 S60 ; wait for bed") != std::string::npos, "Duet start waits for the bed");
+    check(g.find("M116 ; wait for tool 0 temperature") != std::string::npos, "Duet start waits for tool 0 temperature with M116");
+    check(g.find("T0 ; select tool 0") < g.find(";LAYER:0"), "Duet start heating block comes before layer 0");
+    // Non-Duet flavours keep the M104/M109 start commands.
+    s.gcodeFlavor = 1;
+    std::string gm = GCodeWriter::writeGcode(r, s, "cube.stl");
+    check(gm.find("M104 S210") != std::string::npos && gm.find("M109 S210") != std::string::npos,
+          "Marlin start uses M104/M109");
+    s.gcodeFlavor = 0;
 
     // All six G-code flavours: header name and fan command form.
     check(GCodeWriter::FlavorNames.size() == 6, "six G-code flavours are listed");
