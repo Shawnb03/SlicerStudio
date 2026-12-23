@@ -884,9 +884,30 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
 
         VtxBatch bSolid, bTravel, bEmph;
         const float ls = (float)layerLineScale_;
-        bSolid.mode = GL_LINES; bSolid.width = 2.4f * ls; bSolid.depthTest = false;
-        bTravel.mode = GL_LINES; bTravel.width = 1.4f * ls; bTravel.depthTest = false;
-        bEmph.mode = GL_LINES; bEmph.width = 3.2f * ls; bEmph.depthTest = false;
+        const float solidPx = 2.4f * ls;
+        const float travelPx = 1.4f * ls;
+        const float emphPx = 3.2f * ls;
+        // Thick lines are drawn as triangles, so the thickness works on every GPU.
+        bSolid.mode = GL_TRIANGLES; bSolid.width = 1.0f; bSolid.depthTest = false;
+        bTravel.mode = GL_TRIANGLES; bTravel.width = 1.0f; bTravel.depthTest = false;
+        bEmph.mode = GL_TRIANGLES; bEmph.width = 1.0f; bEmph.depthTest = false;
+        auto pushThick = [&](VtxBatch& batch, const ss::Vec3& a, const ss::Vec3& b, float px, int r, int g, int bl) {
+            ss::Vec3 d = b - a;
+            double len = d.length();
+            if (len < 1e-9) return;
+            d = d / len;
+            ss::Vec3 side = d.cross(fwd_);
+            if (side.lengthSq() < 1e-12) side = right_;
+            ss::Vec3 s = side.normalized();
+            const double da = std::max(0.05, (a - eye_).dot(fwd_));
+            const double db = std::max(0.05, (b - eye_).dot(fwd_));
+            const double ha = (px * 0.5) * worldPerPx * (da / std::max(1e-6, distance_));
+            const double hb = (px * 0.5) * worldPerPx * (db / std::max(1e-6, distance_));
+            ss::Vec3 a1 = a + s * ha, a2 = a - s * ha;
+            ss::Vec3 b1 = b + s * hb, b2 = b - s * hb;
+            pushTri(batch, a1, b1, b2, r, g, bl);
+            pushTri(batch, a1, b2, a2, r, g, bl);
+        };
 
         auto colorOf = [](ss::Feature f, int& r, int& g, int& b) {
             QColor c = Viewport::featureColor(f);
@@ -899,10 +920,10 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
                 return false; // pure retract / Z move
             return true;
         };
-        auto addSeg = [&](VtxBatch& batch, const ss::ToolMove& mv) {
+        auto addSeg = [&](VtxBatch& batch, const ss::ToolMove& mv, float px) {
             int r, g, b;
             colorOf(mv.feature, r, g, b);
-            pushSeg(batch, mv.from, mv.to, r, g, b);
+            pushThick(batch, mv.from, mv.to, px, r, g, b);
         };
 
         // Completed layers below the current one (no travels).
@@ -913,7 +934,7 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
                 const ss::ToolMove& mv = moves[i];
                 if (mv.feature == ss::Feature::Travel) continue;
                 if (!usable(mv)) continue;
-                addSeg(bSolid, mv);
+                addSeg(bSolid, mv, solidPx);
             }
         }
 
@@ -933,7 +954,7 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             double t = 0;
             while (t < len) {
                 double te = std::min(len, t + dashOn);
-                pushSeg(bTravel, mv.from + dir * t, mv.from + dir * te, r, g, b);
+                pushThick(bTravel, mv.from + dir * t, mv.from + dir * te, travelPx, r, g, b);
                 t = te + dashOff;
             }
         }
@@ -941,7 +962,7 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             const ss::ToolMove& mv = moves[i];
             if (mv.feature == ss::Feature::Travel) continue;
             if (!usable(mv)) continue;
-            addSeg(bEmph, mv);
+            addSeg(bEmph, mv, emphPx);
         }
         if (!bSolid.v.empty()) out.push_back(std::move(bSolid));
         if (!bTravel.v.empty()) out.push_back(std::move(bTravel));
