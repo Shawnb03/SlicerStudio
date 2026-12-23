@@ -1,0 +1,20 @@
+name: Print failed build errors
+on:
+  workflow_run:
+    workflows: ["Windows x64 Build"]
+    types: [completed]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  show:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show failed log lines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run view ${{ github.event.workflow_run.id }} --repo Shawnb03/SlicerStudio --log-failed > /tmp/failed.log || true
+          wc -l /tmp/failed.log
+          grep -n -E 'error C|error LNK|Error|failed|FAILED|WorkSession' /tmp/failed.log | tail -n 80 || tail -n 120 /tmp/failed.log
