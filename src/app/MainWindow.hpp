@@ -46,6 +46,7 @@ public:
     bool sliceNow();
     std::string lastSlicingSummary() const { return session_.slicingSummary(); }
     bool exportGcode(const std::string& path);
+    bool exportGcode3mf(const std::string& path);
     void showPreviewAtLayer(int layer);
     bool saveProject(const std::string& path);
     bool openProject(const std::string& path);
@@ -88,6 +89,10 @@ private:
     void assignProcess(int objIndex, int procIdx);
     void onEditObjectOverrides();
     void onCut();
+    void onFreeformCut();
+    void onPlaceOnFace();
+    void onReduceMesh();
+    void onEmbossText();
     void onMeasure();
     void onMeasureText(const QString& text);
     void onRepairMesh();
@@ -122,6 +127,13 @@ private:
 
     // Export, project files, Duet
     void onExportGcode();
+    void onExportGcode3mf();
+    void onCalibration(const std::string& type);
+    void onImportExternalProfile();
+    void onExtruders();
+    void onPaintMaterial(int tool);
+    void onMachineSimulation();
+    void onEditLayerHeight();
     std::pair<bool, std::string> prepareDuetGcode();
     void onDuet();
     void onNewProject();
@@ -199,6 +211,7 @@ private:
     std::vector<ss::SessionSnapshot> redoStack_;
     QLabel* plateLabel_ = nullptr;
     bool overhangHeat_ = false;
+    bool machineSim_ = false;
 
     bool updatingLists_ = false;
     bool updatingPanel_ = false;

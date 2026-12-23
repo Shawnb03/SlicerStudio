@@ -57,6 +57,14 @@ struct PaintRegion {
     std::vector<Vec2> points;
 };
 
+// A painted multi-material stroke: tool index (0..15) and a stroke of XY points.
+struct MaterialPaint {
+    int tool = 0;
+    double radius = 2.5;
+    std::vector<Vec2> points;
+    MaterialPaint clone() const { MaterialPaint p; p.tool = tool; p.radius = radius; p.points = points; return p; }
+};
+
 struct SceneObject {
     std::string name;
     std::string filePath;
@@ -71,6 +79,8 @@ struct SceneObject {
     std::vector<ModifierVolume> modifiers;
     std::vector<SupportPaint> supportPaints;
     std::vector<Vec2> seamPaints;
+    int extruder = 0;
+    std::vector<MaterialPaint> materialPaints;
 
     Mat4 matrix() const { return Mat4::translation(position) * Mat4::rotationEuler(rotation) * Mat4::scaling(scale); }
     Aabb localBounds() const;
@@ -78,6 +88,7 @@ struct SceneObject {
     std::vector<ModifierVolume> worldModifiers() const;
     std::vector<PaintRegion> worldSupportPaints() const;
     std::vector<Vec2> worldSeamPaints() const;
+    std::vector<MaterialPaint> worldMaterialPaints() const;
     void placeOnBed();
     void centerOnBed();
     SceneObject clone() const;

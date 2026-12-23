@@ -4,6 +4,7 @@
 
 #include "AppStyle.hpp"
 #include "Arranger.hpp"
+#include "Calibration.hpp"
 #include "CpuAffinity.hpp"
 #include "Dialogs.hpp"
 #include "DuetWindow.hpp"
@@ -12,11 +13,19 @@
 #include "Layouts.hpp"
 #include "Mesh.hpp"
 #include "PrinterProfileWindow.hpp"
+#include "TextEmboss.hpp"
 
 #include <QAbstractSpinBox>
 #include <QAction>
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
@@ -41,6 +50,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -175,6 +185,7 @@ void MainWindow::buildMenus() {
     add(file, QStringLiteral("Save Project As...\tCtrl+Shift+S"), [this]() { onSaveProjectAs(); });
     file->addSeparator();
     add(file, QStringLiteral("Export G-code...\tCtrl+E"), [this]() { onExportGcode(); });
+    add(file, QStringLiteral("Export G-code as .gcode.3mf..."), [this]() { onExportGcode3mf(); });
     add(file, QStringLiteral("Send G-code to Duet 3 6HC..."), [this]() { onDuet(); });
     file->addSeparator();
     add(file, QStringLiteral("Exit\tAlt+F4"), [this]() { close(); });
@@ -208,6 +219,10 @@ void MainWindow::buildMenus() {
     add(mesh, QStringLiteral("Reset Transform"), [this]() { onResetTransform(); });
     mesh->addSeparator();
     add(mesh, QStringLiteral("Cut...\tCtrl+K"), [this]() { onCut(); });
+    add(mesh, QStringLiteral("Free-Form Cut Plane..."), [this]() { onFreeformCut(); });
+    add(mesh, QStringLiteral("Place on Face..."), [this]() { onPlaceOnFace(); });
+    add(mesh, QStringLiteral("Reduce Mesh..."), [this]() { onReduceMesh(); });
+    add(mesh, QStringLiteral("Emboss Text..."), [this]() { onEmbossText(); });
     add(mesh, QStringLiteral("Measure...\tCtrl+M"), [this]() { onMeasure(); });
     mesh->addSeparator();
     add(mesh, QStringLiteral("Repair Mesh (fix normals and holes)"), [this]() { onRepairMesh(); });
@@ -223,11 +238,24 @@ void MainWindow::buildMenus() {
     add(tools, QStringLiteral("Process Settings...\tCtrl+Shift+P"), [this]() { onEditProcess(); });
     add(tools, QStringLiteral("Z-Axis Contouring..."), [this]() { onEditZContour(); });
     add(tools, QStringLiteral("Variable Settings (Z ranges)..."), [this]() { onEditProcess(); });
+    add(tools, QStringLiteral("Import Orca/Bambu/Prusa Profile..."), [this]() { onImportExternalProfile(); });
+    add(tools, QStringLiteral("Extruders and Tools..."), [this]() { onExtruders(); });
     tools->addSeparator();
     add(tools, QStringLiteral("Paint Support Enforcer"), [this]() { onPaintSupport(false); });
     add(tools, QStringLiteral("Paint Support Blocker"), [this]() { onPaintSupport(true); });
     add(tools, QStringLiteral("Paint Seam"), [this]() { onPaintSeam(); });
+    QMenu* paintMat = tools->addMenu(QStringLiteral("Paint Material"));
+    for (int t = 0; t < 16; ++t) {
+        add(paintMat, QStringLiteral("Tool %1").arg(t + 1), [this, t]() { onPaintMaterial(t); });
+    }
     add(tools, QStringLiteral("Clear Paint on Selected Model"), [this]() { onClearPaint(); });
+    QMenu* cal = tools->addMenu(QStringLiteral("Calibration"));
+    for (const std::string& ct : ss::Calibration::types()) {
+        add(cal, qs(ct), [this, ct]() { onCalibration(ct); });
+    }
+    tools->addSeparator();
+    QAction* simAct = add(tools, QStringLiteral("Machine Simulation"), [this]() { onMachineSimulation(); });
+    simAct->setCheckable(true);
     tools->addSeparator();
     add(tools, QStringLiteral("Add Plate"), [this]() { onAddPlate(); });
     add(tools, QStringLiteral("Remove Last Plate"), [this]() { onRemovePlate(); });
@@ -401,11 +429,27 @@ QMenu* MainWindow::buildModelsContextMenu() {
     }
     menu->addSeparator();
     add(QStringLiteral("Per-Object Settings..."), [this]() { onEditObjectOverrides(); });
+    QMenu* extruderMenu = menu->addMenu(QStringLiteral("Extruder"));
+    for (int t = 0; t < 16; ++t) {
+        add(extruderMenu, QStringLiteral("Tool %1").arg(t + 1), [this, t]() {
+            if (selected_ < 0 || selected_ >= (int)session_.objects.size()) return;
+            pushUndo();
+            session_.objects[(size_t)selected_].extruder = t;
+            session_.modified = true;
+            invalidateSlice();
+            status(QStringLiteral("Model assigned to tool %1.").arg(t + 1));
+            updateTitle();
+        });
+    }
     add(QStringLiteral("Place on Bed"), [this]() { onPlaceOnBed(); });
     add(QStringLiteral("Mirror X"), [this]() { onMirror(0); });
     add(QStringLiteral("Mirror Y"), [this]() { onMirror(1); });
     add(QStringLiteral("Mirror Z"), [this]() { onMirror(2); });
     add(QStringLiteral("Cut..."), [this]() { onCut(); });
+    add(QStringLiteral("Free-Form Cut Plane..."), [this]() { onFreeformCut(); });
+    add(QStringLiteral("Place on Face..."), [this]() { onPlaceOnFace(); });
+    add(QStringLiteral("Reduce Mesh..."), [this]() { onReduceMesh(); });
+    add(QStringLiteral("Emboss Text..."), [this]() { onEmbossText(); });
     add(QStringLiteral("Repair Mesh"), [this]() { onRepairMesh(); });
     add(QStringLiteral("Add Settings Modifier..."), [this]() { onAddModifier(ss::ModifierKind::Settings); });
     add(QStringLiteral("Add Support Blocker Volume..."), [this]() { onAddModifier(ss::ModifierKind::SupportBlocker); });
@@ -703,6 +747,10 @@ QWidget* MainWindow::buildPreviewPanel() {
         viewport_->setShowModelInPreview(on);
     });
     row1->addWidget(showModelCheck_);
+    QPushButton* layerHeightBtn = new QPushButton(QStringLiteral("Layer height..."));
+    layerHeightBtn->setToolTip(QStringLiteral("Change the layer height of the current preview layer. Slice again to apply."));
+    connect(layerHeightBtn, &QPushButton::clicked, this, [this]() { onEditLayerHeight(); });
+    row1->addWidget(layerHeightBtn);
     outer->addLayout(row1);
 
     statsLabel_ = new QLabel(QString());
@@ -724,7 +772,8 @@ QWidget* MainWindow::buildPreviewPanel() {
         QStringLiteral("Travel"), QStringLiteral("Skirt"), QStringLiteral("Brim"),
         QStringLiteral("Outer wall"), QStringLiteral("Inner wall"), QStringLiteral("Solid"),
         QStringLiteral("Infill"), QStringLiteral("Bridge"), QStringLiteral("Support"),
-        QStringLiteral("Support iface"), QStringLiteral("Gap fill"), QStringLiteral("Ironing")
+        QStringLiteral("Support iface"), QStringLiteral("Gap fill"), QStringLiteral("Ironing"),
+        QStringLiteral("Prime tower")
     };
     for (int f = 0; f < ss::FEATURE_COUNT; ++f) {
         ss::Feature feat = (ss::Feature)f;
@@ -1241,6 +1290,139 @@ void MainWindow::onCut() {
         : QStringLiteral("Model cut. Warning: the cut surface could not be capped (open mesh)."));
 }
 
+void MainWindow::onFreeformCut() {
+    if (selected_ < 0 || selected_ >= (int)session_.objects.size()) {
+        status(QStringLiteral("Select a model first."));
+        return;
+    }
+    auto parseVec = [](const QString& t, ss::Vec3& v) {
+        std::string s = t.toStdString();
+        return std::sscanf(s.c_str(), "%lf%*[ ,;]%lf%*[ ,;]%lf", &v.x, &v.y, &v.z) == 3;
+    };
+    bool ok = false;
+    QString ptText = QInputDialog::getText(this, QStringLiteral("Free-Form Cut Plane"),
+        QStringLiteral("Point on the plane (X,Y,Z in mm):"), QLineEdit::Normal, QStringLiteral("0,0,0"), &ok);
+    if (!ok) return;
+    ss::Vec3 point(0, 0, 0);
+    if (!parseVec(ptText, point)) {
+        infoBox(this, QStringLiteral("Free-Form Cut"), QStringLiteral("Enter three numbers for the point, for example 0,0,10."));
+        return;
+    }
+    QString nText = QInputDialog::getText(this, QStringLiteral("Free-Form Cut Plane"),
+        QStringLiteral("Plane normal (X,Y,Z):"), QLineEdit::Normal, QStringLiteral("0,0,1"), &ok);
+    if (!ok) return;
+    ss::Vec3 normal(0, 0, 1);
+    if (!parseVec(nText, normal) || normal.length() < 1e-9) {
+        infoBox(this, QStringLiteral("Free-Form Cut"), QStringLiteral("Enter a normal vector that is not zero, for example 1,0,1."));
+        return;
+    }
+    bool keepPositive = QMessageBox::question(this, QStringLiteral("Free-Form Cut Plane"),
+        QStringLiteral("Keep the side that the normal points to?"), QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes;
+    bool keepBoth = QMessageBox::question(this, QStringLiteral("Free-Form Cut Plane"),
+        QStringLiteral("Keep both parts?"), QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes;
+    bool dowels = QMessageBox::question(this, QStringLiteral("Free-Form Cut Plane"),
+        QStringLiteral("Add 4 dowel connector pins (6 mm x 12 mm)?"), QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes;
+    pushUndo();
+    ss::SceneObject& o = session_.objects[(size_t)selected_];
+    bool cutOk = session_.cutObject(o, point, normal, keepPositive, keepBoth, dowels, 6.0, 12.0);
+    if (!cutOk) {
+        infoBox(this, QStringLiteral("Free-Form Cut"), qs(session_.lastError.empty() ? std::string("The cut failed.") : session_.lastError));
+        return;
+    }
+    refreshModelsList();
+    updateTransformPanel();
+    invalidateSlice();
+    viewport_->refresh();
+    session_.modified = true;
+    updateTitle();
+    status(QStringLiteral("Free-form cut done with plane normal %1,%2,%3. %4 downgrade%5.")
+        .arg(normal.x, 0, 'f', 2).arg(normal.y, 0, 'f', 2).arg(normal.z, 0, 'f', 2)
+        .arg(session_.lastError.empty() ? QString() : QStringLiteral("Note: ") + qs(session_.lastError))
+        .arg(QString()));
+}
+
+void MainWindow::onPlaceOnFace() {
+    if (selected_ < 0 || selected_ >= (int)session_.objects.size()) {
+        status(QStringLiteral("Select a model first."));
+        return;
+    }
+    ss::SceneObject& o = session_.objects[(size_t)selected_];
+    int tris = o.mesh.triangleCount();
+    if (tris <= 0) return;
+    bool ok = false;
+    int face = QInputDialog::getInt(this, QStringLiteral("Place on Face"),
+        QStringLiteral("Face index (0 to %1):").arg(tris - 1), 0, 0, tris - 1, 1, &ok);
+    if (!ok) return;
+    pushUndo();
+    if (!session_.placeOnFace(session_.objects[(size_t)selected_], face)) {
+        infoBox(this, QStringLiteral("Place on Face"), qs(session_.lastError));
+        return;
+    }
+    refreshModelsList();
+    updateTransformPanel();
+    invalidateSlice();
+    viewport_->refresh();
+    updateTitle();
+    status(QStringLiteral("Model placed on face %1.").arg(face));
+}
+
+void MainWindow::onReduceMesh() {
+    if (selected_ < 0 || selected_ >= (int)session_.objects.size()) {
+        status(QStringLiteral("Select a model first."));
+        return;
+    }
+    ss::SceneObject& o = session_.objects[(size_t)selected_];
+    int before = o.mesh.triangleCount();
+    bool ok = false;
+    double ratio = QInputDialog::getDouble(this, QStringLiteral("Reduce Mesh"),
+        QStringLiteral("Triangle ratio to keep (0.05 to 1.0):"), 0.5, 0.05, 1.0, 2, &ok);
+    if (!ok) return;
+    pushUndo();
+    if (!session_.reduceObject(session_.objects[(size_t)selected_], ratio)) {
+        infoBox(this, QStringLiteral("Reduce Mesh"), qs(session_.lastError));
+        return;
+    }
+    int after = session_.objects[(size_t)selected_].mesh.triangleCount();
+    refreshModelsList();
+    updateTransformPanel();
+    invalidateSlice();
+    viewport_->refresh();
+    updateTitle();
+    status(QStringLiteral("Mesh reduced from %1 to %2 triangles.").arg(before).arg(after));
+}
+
+void MainWindow::onEmbossText() {
+    bool ok = false;
+    QString text = QInputDialog::getText(this, QStringLiteral("Emboss Text"),
+        QStringLiteral("Text (A-Z, 0-9, - _ . / :):"), QLineEdit::Normal, QStringLiteral("TEXT"), &ok);
+    if (!ok || text.trimmed().isEmpty()) return;
+    double height = QInputDialog::getDouble(this, QStringLiteral("Emboss Text"),
+        QStringLiteral("Character height in mm:"), 10.0, 1.0, 200.0, 2, &ok);
+    if (!ok) return;
+    double depth = QInputDialog::getDouble(this, QStringLiteral("Emboss Text"),
+        QStringLiteral("Extrusion depth in mm:"), 1.0, 0.1, 50.0, 2, &ok);
+    if (!ok) return;
+    double stroke = QInputDialog::getDouble(this, QStringLiteral("Emboss Text"),
+        QStringLiteral("Stroke width in mm:"), std::max(0.4, (double)session_.activeProcessObj().settings.lineWidth), 0.2, 5.0, 2, &ok);
+    if (!ok) return;
+    ss::Mesh mesh = ss::TextEmboss::create(stds(text), height, depth, stroke);
+    if (mesh.empty()) {
+        infoBox(this, QStringLiteral("Emboss Text"), QStringLiteral("The text has no printable characters."));
+        return;
+    }
+    pushUndo();
+    ss::SceneObject* o = session_.addMeshObject(mesh, "Embossed " + stds(text));
+    if (!o) return;
+    selected_ = (int)session_.objects.size() - 1;
+    viewport_->setSelected(selected_);
+    refreshModelsList();
+    updateTransformPanel();
+    invalidateSlice();
+    viewport_->refresh();
+    updateTitle();
+    status(QStringLiteral("Embossed text added as a new model."));
+}
+
 void MainWindow::onMeasure() {
     setTool(ssgui::ViewTool::Measure);
     viewport_->clearMeasure();
@@ -1455,6 +1637,14 @@ bool MainWindow::enterPreviewMode() {
     updatingSlider_ = false;
     viewport_->setPreview(&*session_.result, session_.activeProcessObj().settings);
     viewport_->setCurrentLayer(currentLayer_, moveLimit_);
+    if (machineSim_ && session_.result && !session_.result->moves.empty()) {
+        const auto& mv = session_.result->moves;
+        int st = firstIndexOfLayerMove(mv, currentLayer_);
+        int en = firstIndexOfLayerMove(mv, currentLayer_ + 1);
+        if (en > st) viewport_->setToolhead(true, mv[(size_t)(en - 1)].to);
+    } else {
+        viewport_->setToolhead(false, ss::Vec3());
+    }
     updatingTools_ = true;
     actPreview_->setChecked(true);
     updatingTools_ = false;
@@ -1467,6 +1657,7 @@ void MainWindow::exitPreviewMode() {
     stopPlay();
     previewMode_ = false;
     viewport_->setMode(ssgui::ViewMode::Prepare);
+    viewport_->setToolhead(false, ss::Vec3());
     previewPanel_->setVisible(false);
     updatingTools_ = true;
     actPreview_->setChecked(false);
@@ -1604,6 +1795,12 @@ void MainWindow::onLayerSlider(int value) {
     currentLayer_ = std::max(0, std::min(value, (int)session_.result->layers.size() - 1));
     moveLimit_ = -1;
     viewport_->setCurrentLayer(currentLayer_, moveLimit_);
+    if (machineSim_ && session_.result && !session_.result->moves.empty()) {
+        const auto& mv = session_.result->moves;
+        int st = firstIndexOfLayerMove(mv, currentLayer_);
+        int en = firstIndexOfLayerMove(mv, currentLayer_ + 1);
+        if (en > st) viewport_->setToolhead(true, mv[(size_t)(en - 1)].to);
+    }
     updatePreviewLabels();
 }
 
@@ -1659,6 +1856,11 @@ void MainWindow::onPlayTick() {
         }
     }
     viewport_->setCurrentLayer(currentLayer_, moveLimit_);
+    if (machineSim_) {
+        int idx = std::min(start + std::max(0, moveLimit_) - 1, (int)moves.size() - 1);
+        idx = std::max(0, std::min(idx, (int)moves.size() - 1));
+        viewport_->setToolhead(true, moves[(size_t)idx].to);
+    }
     updatePreviewLabels();
 }
 
@@ -1681,6 +1883,235 @@ bool MainWindow::exportGcode(const std::string& path) {
         return false;
     }
     return true;
+}
+
+bool MainWindow::exportGcode3mf(const std::string& path) {
+    if (!session_.hasResult() && !session_.sliceAll()) {
+        lastError_ = session_.lastError;
+        return false;
+    }
+    if (!session_.exportGcode3mf(path)) {
+        lastError_ = session_.lastError;
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::onExportGcode3mf() {
+    if (session_.objects.empty()) {
+        infoBox(this, QStringLiteral("Export .gcode.3mf"), QStringLiteral("Import a model first."));
+        return;
+    }
+    QString suggested = qs(session_.objects[0].name) + QStringLiteral(".gcode.3mf");
+    QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Export .gcode.3mf"), suggested,
+        QStringLiteral("3MF with G-code (*.gcode.3mf);;All files (*)"));
+    if (path.isEmpty()) return;
+    const std::string outPath = stds(path);
+    auto finish = [this, path, outPath]() {
+        if (!exportGcode3mf(outPath)) {
+            infoBox(this, QStringLiteral("Export .gcode.3mf"),
+                qs(lastError_.empty() ? std::string("Export failed.") : lastError_));
+            return;
+        }
+        status(QStringLiteral("Saved .gcode.3mf to ") + path);
+        infoBox(this, QStringLiteral("Export .gcode.3mf"),
+            QStringLiteral("G-code archive saved to:\n%1\n\n%2").arg(path).arg(qs(lastSlicingSummary())));
+    };
+    if (!session_.hasResult()) {
+        sliceWithBusy([this, finish](bool ran, bool ok) {
+            if (!ran) {
+                infoBox(this, QStringLiteral("Export .gcode.3mf"), QStringLiteral("A slice is already running. Wait for it to finish."));
+                return;
+            }
+            if (!ok) {
+                infoBox(this, QStringLiteral("Export .gcode.3mf"),
+                    qs(lastError_.empty() ? std::string("Export failed.") : lastError_));
+                return;
+            }
+            finish();
+        });
+        return;
+    }
+    finish();
+}
+
+void MainWindow::onCalibration(const std::string& type) {
+    QString suggested = QStringLiteral("calibration-") + qs(type) + QStringLiteral(".gcode");
+    QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Calibration Generator"), suggested,
+        QStringLiteral("G-code (*.gcode);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!ss::Calibration::save(type, session_.activeProcessObj().settings, stds(path))) {
+        infoBox(this, QStringLiteral("Calibration Generator"), QStringLiteral("Cannot write the calibration G-code."));
+        return;
+    }
+    status(QStringLiteral("Saved %1 calibration G-code to %2").arg(qs(type), path));
+}
+
+void MainWindow::onImportExternalProfile() {
+    QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Import Orca/Bambu/Prusa Profile"), QString(),
+        QStringLiteral("Printer profiles (*.ini *.json *.config *.profile);;All files (*)"));
+    if (path.isEmpty()) return;
+    ss::PrinterProfile prof;
+    std::string fmt;
+    if (!ss::PrinterProfile::importExternal(stds(path), prof, &fmt)) {
+        infoBox(this, QStringLiteral("Import Profile"),
+            QStringLiteral("This file has no recognized printer settings. Use a PrusaSlicer/OrcaSlicer INI printer config or an Orca/Bambu JSON printer profile."));
+        return;
+    }
+    pushUndo();
+    session_.applyPrinterProfile(prof);
+    refreshModelsList();
+    applyBedFromActiveProcess();
+    updateTransformPanel();
+    viewport_->refresh();
+    updateTitle();
+    int fl = std::max(0, std::min(prof.flavor, (int)ss::GCodeWriter::FlavorNames.size() - 1));
+    status(QStringLiteral("Imported %1 profile '%2': bed %3 x %4 x %5 mm, nozzle %6 mm, %7.")
+        .arg(qs(fmt)).arg(qs(prof.name))
+        .arg(prof.bedX, 0, 'f', 0).arg(prof.bedY, 0, 'f', 0).arg(prof.bedZ, 0, 'f', 0)
+        .arg(prof.nozzle, 0, 'f', 2).arg(qs(ss::GCodeWriter::FlavorNames[fl])));
+}
+
+void MainWindow::onExtruders() {
+    ss::Settings s0 = session_.activeProcessObj().settings;
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Extruders and Tools"));
+    dlg.resize(820, 540);
+    QVBoxLayout* lay = new QVBoxLayout(&dlg);
+    QHBoxLayout* top = new QHBoxLayout();
+    top->addWidget(new QLabel(QStringLiteral("Number of extruders / tools:"), &dlg));
+    QSpinBox* count = new QSpinBox(&dlg);
+    count->setRange(1, 16);
+    count->setValue(std::max(1, std::min(16, (int)std::llround((double)s0.extruderCount))));
+    top->addWidget(count);
+    top->addStretch();
+    lay->addLayout(top);
+    QTableWidget* table = new QTableWidget(16, 7, &dlg);
+    table->setHorizontalHeaderLabels({QStringLiteral("Tool"), QStringLiteral("Material"), QStringLiteral("Color"),
+        QStringLiteral("Nozzle mm"), QStringLiteral("Filament mm"), QStringLiteral("Temp C"), QStringLiteral("First layer C")});
+    auto setCell = [&](int r, int c, const QString& v) { table->setItem(r, c, new QTableWidgetItem(v)); };
+    for (int i = 0; i < 16; ++i) {
+        const ss::Extruder& e = i < (int)s0.extruders.size() ? s0.extruders[(size_t)i] : ss::Extruder();
+        setCell(i, 0, QString::number(i + 1));
+        table->item(i, 0)->setFlags(Qt::ItemIsEnabled);
+        setCell(i, 1, qs(e.material));
+        setCell(i, 2, qs(e.color));
+        if (i == 0) {
+            setCell(i, 3, QString::number((double)s0.nozzleDiameter));
+            setCell(i, 4, QString::number((double)s0.filamentDiameter));
+            setCell(i, 5, QString::number((double)s0.nozzleTemp));
+            setCell(i, 6, QString::number((double)s0.nozzleTempFirstLayer));
+        } else {
+            setCell(i, 3, QString::number(e.nozzle));
+            setCell(i, 4, QString::number(e.filamentDiameter));
+            setCell(i, 5, QString::number(e.nozzleTemp));
+            setCell(i, 6, QString::number(e.nozzleTempFirstLayer));
+        }
+    }
+    lay->addWidget(table, 1);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(buttons);
+    if (dlg.exec() != QDialog::Accepted) return;
+    pushUndo();
+    ss::Settings& s = session_.activeProcessObj().settings;
+    if (s.extruders.size() < 16) s.extruders.resize(16);
+    s.extruderCount = count->value();
+    auto cellText = [&](int r, int c) { return table->item(r, c) ? table->item(r, c)->text() : QString(); };
+    auto cellNum = [&](int r, int c, double def) {
+        bool good = false;
+        double v = cellText(r, c).toDouble(&good);
+        return good ? v : def;
+    };
+    for (int i = 0; i < 16; ++i) {
+        ss::Extruder& e = s.extruders[(size_t)i];
+        e.material = stds(cellText(i, 1));
+        e.color = stds(cellText(i, 2));
+        e.nozzle = std::max(0.1, cellNum(i, 3, e.nozzle));
+        e.filamentDiameter = std::max(0.5, cellNum(i, 4, e.filamentDiameter));
+        e.nozzleTemp = cellNum(i, 5, e.nozzleTemp);
+        e.nozzleTempFirstLayer = cellNum(i, 6, e.nozzleTempFirstLayer);
+    }
+    s.nozzleDiameter = std::max(0.1, cellNum(0, 3, (double)s.nozzleDiameter));
+    s.filamentDiameter = std::max(0.5, cellNum(0, 4, (double)s.filamentDiameter));
+    s.nozzleTemp = cellNum(0, 5, (double)s.nozzleTemp);
+    s.nozzleTempFirstLayer = cellNum(0, 6, (double)s.nozzleTempFirstLayer);
+    session_.modified = true;
+    invalidateSlice();
+    updateTitle();
+    status(QStringLiteral("%1 extruder(s)/tool(s) configured.").arg(count->value()));
+}
+
+void MainWindow::onPaintMaterial(int tool) {
+    if (selected_ < 0 || selected_ >= (int)session_.objects.size()) {
+        status(QStringLiteral("Select a model first."));
+        return;
+    }
+    viewport_->materialTool = std::max(0, std::min(15, tool));
+    setTool(ssgui::ViewTool::PaintMaterial);
+    status(QStringLiteral("Paint material: click or drag on the model to print that area with tool %1. Press Esc or Select to stop.")
+        .arg(viewport_->materialTool + 1));
+}
+
+void MainWindow::onMachineSimulation() {
+    machineSim_ = !machineSim_;
+    if (machineSim_ && previewMode_ && session_.result) {
+        if (!session_.result->moves.empty()) {
+            const auto& mv = session_.result->moves;
+            int st = firstIndexOfLayerMove(mv, currentLayer_);
+            int en = firstIndexOfLayerMove(mv, currentLayer_ + 1);
+            if (en > st) viewport_->setToolhead(true, mv[(size_t)(en - 1)].to);
+            else viewport_->setToolhead(true, mv.back().to);
+        }
+        status(QStringLiteral("Machine simulation on: the toolhead marker follows the preview playback."));
+    } else {
+        viewport_->setToolhead(false, ss::Vec3());
+        status(QStringLiteral("Machine simulation off."));
+    }
+    viewport_->refresh();
+}
+
+void MainWindow::onEditLayerHeight() {
+    if (!previewMode_ || !session_.result || session_.result->layers.empty()) {
+        status(QStringLiteral("Slice and open the preview first, then edit a layer height."));
+        return;
+    }
+    int li = std::max(0, std::min(currentLayer_, (int)session_.result->layers.size() - 1));
+    double z = session_.result->layers[(size_t)li].z;
+    double oldH = session_.result->layers[(size_t)li].height;
+    bool ok = false;
+    double newH = QInputDialog::getDouble(this, QStringLiteral("Edit Layer Height"),
+        QStringLiteral("Layer height for layer %1 (Z = %2 mm):").arg(li).arg(z, 0, 'f', 2),
+        oldH, 0.04, 2.0, 2, &ok);
+    if (!ok || std::abs(newH - oldH) < 1e-6) return;
+    pushUndo();
+    ss::Process& p = session_.activeProcessObj();
+    p.zRanges.erase(std::remove_if(p.zRanges.begin(), p.zRanges.end(), [z](const ss::ZRangeOverride& r) {
+        return r.startZ <= z + 0.05 && r.endZ >= z - 0.05;
+    }), p.zRanges.end());
+    ss::ZRangeOverride r;
+    r.startZ = z - 0.01;
+    r.endZ = z + newH;
+    r.values["layerHeight"] = newH;
+    if (li == 0) r.values["firstLayerHeight"] = newH;
+    p.zRanges.push_back(r);
+    session_.modified = true;
+    invalidateSlice();
+    sliceWithBusy([this, li](bool ran, bool sliced) {
+        if (!ran) {
+            status(QStringLiteral("A slice is already running. Wait for it to finish."));
+            return;
+        }
+        if (!sliced) {
+            infoBox(this, QStringLiteral("Edit Layer Height"),
+                qs(lastError_.empty() ? session_.lastError : lastError_));
+            return;
+        }
+        enterPreviewMode();
+        showPreviewAtLayer(li);
+        status(QStringLiteral("Layer %1 height changed and the model re-sliced with variable layer heights.").arg(li));
+    });
 }
 
 void MainWindow::onExportGcode() {
@@ -2049,17 +2480,18 @@ void MainWindow::onClearPaint() {
         return;
     }
     ss::SceneObject& o = session_.objects[selected_];
-    if (o.supportPaints.empty() && o.seamPaints.empty()) {
+    if (o.supportPaints.empty() && o.seamPaints.empty() && o.materialPaints.empty()) {
         status(QStringLiteral("The selected model has no paint strokes."));
         return;
     }
     pushUndo();
     o.supportPaints.clear();
     o.seamPaints.clear();
+    o.materialPaints.clear();
     session_.modified = true;
     invalidateSlice();
     updateTitle();
-    status(QStringLiteral("Support and seam paint cleared on ") + qs(o.name) + QStringLiteral("."));
+    status(QStringLiteral("Support, seam and material paint cleared on ") + qs(o.name) + QStringLiteral("."));
 }
 
 void MainWindow::onPrinterProfile() {

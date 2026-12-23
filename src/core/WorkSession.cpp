@@ -3,6 +3,7 @@
 #include "WorkSession.hpp"
 
 #include "CpuAffinity.hpp"
+#include "GCode3mf.hpp"
 #include "Mesh.hpp"
 #include "Polygons.hpp"
 
@@ -47,6 +48,93 @@ std::string trim(const std::string& s) {
     while (a < b && std::isspace((unsigned char)s[a])) ++a;
     while (b > a && std::isspace((unsigned char)s[b - 1])) --b;
     return s.substr(a, b - a);
+}
+
+bool pointInPaintStroke(const MaterialPaint& paint, Vec2 p) {
+    double r2 = paint.radius * paint.radius;
+    for (const auto& q : paint.points)
+        if ((p - q).lengthSq() <= r2) return true;
+    return false;
+}
+
+// Multi-material painting: moves whose XY midpoint lies inside a painted stroke use that tool.
+void applyMaterialPaints(SliceResult& r, const std::vector<MaterialPaint>& paints) {
+    if (paints.empty()) return;
+    for (auto& m : r.moves) {
+        if (m.feature == Feature::Travel || m.extrusion <= 0.0) continue;
+        // Sample several points along the move so long infill lines can cross a paint stroke.
+        for (int k = 1; k <= 7; ++k) {
+            double t = (double)k / 8.0;
+            Vec2 p((m.from.x + (m.to.x - m.from.x) * t), (m.from.y + (m.to.y - m.from.y) * t));
+            bool hit = false;
+            for (const auto& paint : paints) {
+                if (pointInPaintStroke(paint, p)) {
+                    m.tool = (int)Math::clamp((double)paint.tool, 0.0, 15.0);
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) break;
+        }
+    }
+}
+
+// Prime tower: after each layer change every used tool primes on a small square at the bed corner.
+void appendPrimeTower(SliceResult& combined, const Settings& s) {
+    if (!s.getBool("primeTowerEnabled") || combined.layers.empty() || combined.moves.empty()) return;
+    std::vector<int> tools;
+    for (const auto& m : combined.moves) {
+        if (m.tool >= 0 && m.tool < 16 && std::find(tools.begin(), tools.end(), m.tool) == tools.end())
+            tools.push_back(m.tool);
+    }
+    std::sort(tools.begin(), tools.end());
+    if (tools.size() < 2) return;
+    double size = Math::clamp((double)s.primeTowerSize, 5.0, 40.0);
+    double hx = (double)s.bedSizeX * 0.5, hy = (double)s.bedSizeY * 0.5;
+    size = std::min(size, std::min(hx, hy) - 4.0);
+    if (size < 3.0) return;
+    double cx = hx - 12.0 - size * 0.5;
+    double cy = -hy + 12.0 + size * 0.5;
+    if (cx - size * 0.5 < -hx || cx + size * 0.5 > hx || cy - size * 0.5 < -hy || cy + size * 0.5 > hy) {
+        cx = 0.0;
+        cy = 0.0;
+    }
+    double lw = std::max(0.1, (double)s.lineWidth);
+    double fd = std::max(0.5, (double)s.filamentDiameter);
+    double area = Math::PI * (fd * 0.5) * (fd * 0.5);
+    double speed = std::max(5.0, (double)s.outerPerimeterSpeed);
+    std::vector<ToolMove> tower;
+    for (int li = 0; li < (int)combined.layers.size(); ++li) {
+        double z = combined.layers[li].z;
+        double h = combined.layers[li].height > 1e-6 ? combined.layers[li].height : (double)s.layerHeight;
+        for (int tool : tools) {
+            Vec2 corners[4] = {
+                Vec2(cx - size * 0.5, cy - size * 0.5), Vec2(cx + size * 0.5, cy - size * 0.5),
+                Vec2(cx + size * 0.5, cy + size * 0.5), Vec2(cx - size * 0.5, cy + size * 0.5)
+            };
+            Vec3 pos(corners[0].x, corners[0].y, z);
+            for (int e = 0; e < 4; ++e) {
+                Vec3 next(corners[(e + 1) % 4].x, corners[(e + 1) % 4].y, z);
+                ToolMove m;
+                m.from = pos;
+                m.to = next;
+                m.speed = speed;
+                double len = (next - pos).length();
+                m.extrusion = len * lw * h / area * (double)s.extrusionMultiplier;
+                m.feature = Feature::PrimeTower;
+                m.layer = li;
+                m.tool = tool;
+                tower.push_back(m);
+                pos = next;
+            }
+        }
+    }
+    for (const auto& m : tower) {
+        combined.moves.push_back(m);
+        double len = (m.to - m.from).length();
+        combined.stats.byFeature[(int)Feature::PrimeTower].timeSeconds += len / std::max(1.0, m.speed);
+        combined.stats.byFeature[(int)Feature::PrimeTower].filamentMm += m.extrusion;
+    }
 }
 
 } // namespace
@@ -173,6 +261,122 @@ SceneObject* WorkSession::loadModel(const std::string& path, bool repair) {
     return &objects.back();
 }
 
+SceneObject* WorkSession::addMeshObject(const Mesh& mesh, const std::string& name) {
+    if (mesh.empty()) {
+        lastError = "The generated mesh is empty.";
+        return nullptr;
+    }
+    SceneObject o;
+    o.name = name;
+    o.mesh = mesh;
+    o.filePath = "";
+    Aabb b = o.mesh.bounds();
+    if (b.valid()) o.position = Vec3(-b.center().x, -b.center().y, -b.min.z);
+    o.plateIndex = activePlate;
+    o.color = Rgb(230, 200, 120);
+    objects.push_back(std::move(o));
+    result.reset();
+    modified = true;
+    return &objects.back();
+}
+
+bool WorkSession::placeOnFace(SceneObject& o, int faceIndex) {
+    if (o.mesh.empty() || faceIndex < 0 || faceIndex >= o.mesh.triangleCount()) {
+        lastError = "Choose a valid face of the model.";
+        return false;
+    }
+    o.mesh = MeshOps::placeOnFace(o.mesh, faceIndex);
+    o.filePath = "";
+    o.rotation = Vec3(0, 0, 0);
+    o.scale = Vec3(1, 1, 1);
+    o.position = Vec3(0, 0, 0);
+    o.placeOnBed();
+    o.centerOnBed();
+    result.reset();
+    modified = true;
+    return true;
+}
+
+bool WorkSession::reduceObject(SceneObject& o, double ratio) {
+    if (o.mesh.empty()) return false;
+    double r = Math::clamp(ratio, 0.05, 1.0);
+    Mesh reduced = MeshOps::reduce(o.mesh, r);
+    if (reduced.triangles.empty()) {
+        lastError = "Mesh reduction failed.";
+        return false;
+    }
+    o.mesh = std::move(reduced);
+    o.filePath = "";
+    o.placeOnBed();
+    result.reset();
+    modified = true;
+    return true;
+}
+
+bool WorkSession::cutObject(SceneObject& o, Vec3 planePointWorld, Vec3 planeNormalWorld, bool keepPositive,
+    bool keepBoth, bool addDowels, double dowelDiameter, double dowelLength) {
+    if (o.mesh.empty()) {
+        lastError = "The selected model has no mesh.";
+        return false;
+    }
+    Vec3 normal = planeNormalWorld.normalized();
+    if (normal.length() < 1e-9) {
+        lastError = "The cut plane normal must not be zero.";
+        return false;
+    }
+    Mesh world = MeshOps::transform(o.mesh, o.matrix());
+    Aabb wb = world.bounds();
+    bool capOk = false;
+    Mesh partA = MeshOps::cut(world, planePointWorld, normal, keepPositive, capOk);
+    if (partA.triangles.empty()) {
+        lastError = "The cut plane does not cross the model.";
+        return false;
+    }
+    std::string oldName = o.name;
+    int procIdx = o.processIndex;
+    int plate = o.plateIndex;
+    int extruder = o.extruder;
+    Mesh partB;
+    if (keepBoth) {
+        bool dummy = false;
+        partB = MeshOps::cut(world, planePointWorld, normal, !keepPositive, dummy);
+    }
+    o.mesh = std::move(partA);
+    o.position = Vec3(0, 0, 0);
+    o.rotation = Vec3(0, 0, 0);
+    o.scale = Vec3(1, 1, 1);
+    o.filePath = "";
+    o.name = oldName + " (A)";
+    if (keepBoth && !partB.triangles.empty()) {
+        SceneObject nb;
+        nb.name = oldName + " (B)";
+        nb.mesh = std::move(partB);
+        nb.position = Vec3(0, 0, 0);
+        nb.color = Rgb(210, 160, 110);
+        nb.processIndex = procIdx;
+        nb.plateIndex = plate;
+        nb.extruder = extruder;
+        objects.push_back(std::move(nb));
+    }
+    if (addDowels && wb.valid()) {
+        Mesh pins = MeshOps::dowelPins(wb, planePointWorld, normal, 4, std::max(1.0, dowelDiameter), std::max(2.0, dowelLength));
+        if (!pins.triangles.empty()) {
+            SceneObject d;
+            d.name = oldName + " dowels";
+            d.mesh = std::move(pins);
+            d.color = Rgb(180, 180, 190);
+            d.processIndex = procIdx;
+            d.plateIndex = plate;
+            d.extruder = extruder;
+            objects.push_back(std::move(d));
+        }
+    }
+    result.reset();
+    modified = true;
+    lastError = capOk ? "" : "The cut surface could not be capped (open mesh).";
+    return true;
+}
+
 std::string WorkSession::repairObject(SceneObject& o) {
     RepairReport rep;
     Mesh fixedMesh = MeshRepair::repair(o.mesh, rep);
@@ -242,8 +446,13 @@ bool WorkSession::sliceAll() {
             std::vector<ModifierVolume> mods = o.worldModifiers();
             std::vector<PaintRegion> paints = o.worldSupportPaints();
             std::vector<Vec2> seams = o.worldSeamPaints();
+            int tool = (int)Math::clamp((double)o.extruder, 0.0, 15.0);
             results[idx] = Slicer::sliceMesh(jobs[idx].world, jobs[idx].eff, &jobs[idx].p->zRanges, nullptr,
-                &mods, &paints, &seams);
+                &mods, &paints, &seams, tool);
+            if (results[idx] && results[idx]->ok) {
+                std::vector<MaterialPaint> mp = o.worldMaterialPaints();
+                applyMaterialPaints(*results[idx], mp);
+            }
         } catch (const std::exception& ex) {
             errors[idx] = ex.what();
         } catch (...) {
@@ -303,12 +512,13 @@ bool WorkSession::sliceAll() {
         }
         return false;
     }
+    Settings activeSettings = activeProcessObj().settings;
+    appendPrimeTower(combined, activeSettings);
     // Group moves by layer index so the preview and G-code see one ordered stream.
     std::stable_sort(combined.moves.begin(), combined.moves.end(),
         [](const ToolMove& a, const ToolMove& b) { return a.layer < b.layer; });
     combined.stats.moves = (int)combined.moves.size();
     combined.stats.layers = (int)combined.layers.size();
-    Settings activeSettings = activeProcessObj().settings;
     Slicer::finalizeStats(combined.stats, activeSettings);
     combined.featureOrder.clear();
     for (int f = 0; f < FEATURE_COUNT; ++f)
@@ -389,6 +599,24 @@ bool WorkSession::exportGcode(const std::string& path) {
     if (!isBlank(post)) {
         std::string err = runPostProcess(post, path, activeProcessObj().settings, visibleModelNames());
         if (!err.empty()) lastError = "Post-processing failed: " + err;
+    }
+    return true;
+}
+
+bool WorkSession::exportGcode3mf(const std::string& path) {
+    lastError = "";
+    if (!hasResult() || !result) {
+        if (!sliceAll()) return false;
+    }
+    try {
+        std::string gcode = buildGcode();
+        if (!GCode3mf::write(gcode, activeProcessObj().settings, visibleModelNames(), path)) {
+            lastError = "Cannot write " + path;
+            return false;
+        }
+    } catch (...) {
+        lastError = "Cannot write " + path;
+        return false;
     }
     return true;
 }

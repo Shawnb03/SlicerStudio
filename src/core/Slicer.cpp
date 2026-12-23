@@ -93,12 +93,15 @@ public:
     double curLayerH = 0.2;
     Vec2 lastSeam;
     bool hasSeam = false;
+    int tool = 0;
     std::array<double, FEATURE_COUNT> featureTime{};
     std::array<double, FEATURE_COUNT> featureFilament{};
 
-    Builder(const Settings& settings, std::vector<ToolMove>& outMoves)
-        : s(settings), moves(outMoves) {
+    Builder(const Settings& settings, std::vector<ToolMove>& outMoves, int toolIndex = 0)
+        : s(settings), moves(outMoves), tool(toolIndex) {
         double fd = std::max(0.5, (double)settings.filamentDiameter);
+        if (tool >= 0 && tool < (int)settings.extruders.size())
+            fd = std::max(0.5, settings.extruders[(size_t)tool].filamentDiameter);
         filamentArea = Math::PI * (fd * 0.5) * (fd * 0.5);
     }
 
@@ -112,6 +115,7 @@ public:
         m.extrusion = extrusion;
         m.feature = feature;
         m.layer = curLayer;
+        m.tool = tool;
         moves.push_back(m);
         double t = len > 1e-9 ? len / m.speed : std::abs(extrusion) / m.speed;
         featureTime[(int)feature] += t;
@@ -165,6 +169,20 @@ public:
     void emitPolyline(const Path2& ptsIn, bool closed, Feature feature, double speed, double width = 0.0, double flowFactor = 1.0) {
         if (ptsIn.size() < 2) return;
         double w = width > 1e-6 ? width : (double)s.lineWidth;
+        // Per-feature overrides: outer wall width and extra per-feature flow multipliers.
+        if (feature == Feature::PerimeterOuter && width <= 1e-6 && (double)s.outerWallWidth > 1e-6)
+            w = (double)s.outerWallWidth;
+        double featureFlow = 1.0;
+        switch (feature) {
+            case Feature::PerimeterOuter: featureFlow = (double)s.flowOuterWall; break;
+            case Feature::PerimeterInner: featureFlow = (double)s.flowInnerWall; break;
+            case Feature::Infill: featureFlow = (double)s.flowInfill; break;
+            case Feature::SolidInfill: featureFlow = (double)s.flowSolidInfill; break;
+            case Feature::Support: case Feature::SupportInterface: featureFlow = (double)s.flowSupport; break;
+            case Feature::Skirt: case Feature::Brim: featureFlow = (double)s.flowSkirt; break;
+            default: break;
+        }
+        flowFactor *= featureFlow;
         Path2 pts = ptsIn;
         if (closed) pts.push_back(pts[0]);
 
@@ -455,38 +473,103 @@ void printZone(Builder& b, const Paths2& model, const Settings& zs, int layerInd
     if (model.empty()) return;
     double lw = (double)zs.lineWidth;
     int per = (int)Math::clamp((double)zs.perimeters, 0.0, 20.0);
+    Paths2 region;
 
-    // Perimeters (outer wall first) with seam control.
-    int kDone = 0;
-    for (int k = 0; k < per; ++k) {
-        Paths2 loops = Polygons::offset(model, -lw * (k + 0.5));
-        if (loops.empty()) break;
-        Feature f = k == 0 ? Feature::PerimeterOuter : Feature::PerimeterInner;
-        double sp = k == 0 ? (double)zs.outerPerimeterSpeed : (double)zs.perimeterSpeed;
-        emitPaths(b, loops, true, f, sp, f == Feature::PerimeterOuter, seamPaints);
-        ++kDone;
-    }
+    if (zs.getBool("arachneWalls") && per > 0) {
+        // Arachne-style variable-width walls: fill the wall band with loops whose width follows
+        // the local wall thickness. Wide regions use walls up to arachneMaxWidth; thin regions
+        // get one or more thin loops instead of leaving an unfilled gap.
+        double minW = Math::clamp((double)zs.arachneMinWidth, 0.08, 2.0);
+        double maxW = std::max(lw, (double)zs.arachneMaxWidth);
+        if (maxW < minW) maxW = minW;
+        double target = per * lw;
+        int nWalls = std::max(1, (int)std::ceil(target / maxW));
+        double baseW = Math::clamp(target / nWalls, minW, maxW);
+        Paths2 remaining = model;
+        double budget = target;
+        int loopsDone = 0;
+        bool finished = false;
+        for (int k = 0; k < per + 8 && !remaining.empty() && budget > minW * 0.45; ++k) {
+            double area = Polygons::pathsArea(remaining);
+            double perim = 0.0;
+            for (const auto& lp : remaining) perim += Polygons::pathLength(lp, true);
+            double meanWidth = perim > 1e-6 ? 2.0 * area / perim : baseW;
+            Feature f = loopsDone == 0 ? Feature::PerimeterOuter : Feature::PerimeterInner;
+            double sp = loopsDone == 0 ? (double)zs.outerPerimeterSpeed : (double)zs.perimeterSpeed;
+            if (meanWidth <= maxW * 1.02) {
+                // The remaining region is a thin wall: print its outline with the measured width.
+                double w = Math::clamp(meanWidth, minW, maxW);
+                if (loopsDone == 0) emitPaths(b, remaining, true, f, sp, true, seamPaints, 1.0, w);
+                else {
+                    for (const auto& lp : remaining) {
+                        if (lp.size() < 3) continue;
+                        b.emitPolyline(lp, true, f, sp, w);
+                    }
+                }
+                remaining = Paths2();
+                budget = 0.0;
+                ++loopsDone;
+                break;
+            }
+            double w = Math::clamp(std::min(baseW, meanWidth), minW, maxW);
+            if (w > budget) w = budget;
+            if (w < minW * 0.5) break;
+            Paths2 loops = Polygons::offset(remaining, -w * 0.5);
+            if (loops.empty()) {
+                for (const auto& lp : remaining) {
+                    if (lp.size() < 3) continue;
+                    b.emitPolyline(lp, true, f, sp, Math::clamp(meanWidth, minW, maxW));
+                }
+                remaining = Paths2();
+                budget = 0.0;
+                ++loopsDone;
+                break;
+            }
+            emitPaths(b, loops, true, f, sp, f == Feature::PerimeterOuter, seamPaints, 1.0, w);
+            ++loopsDone;
+            budget -= w;
+            Paths2 next = Polygons::offset(remaining, -w);
+            if (next.empty()) {
+                remaining = Paths2();
+                finished = true;
+                break;
+            }
+            remaining = std::move(next);
+        }
+        (void)finished;
+        region = remaining;
+    } else {
+        // Perimeters (outer wall first) with seam control.
+        int kDone = 0;
+        for (int k = 0; k < per; ++k) {
+            Paths2 loops = Polygons::offset(model, -lw * (k + 0.5));
+            if (loops.empty()) break;
+            Feature f = k == 0 ? Feature::PerimeterOuter : Feature::PerimeterInner;
+            double sp = k == 0 ? (double)zs.outerPerimeterSpeed : (double)zs.perimeterSpeed;
+            emitPaths(b, loops, true, f, sp, f == Feature::PerimeterOuter, seamPaints);
+            ++kDone;
+        }
 
-    // Variable-width walls: where fixed-width perimeters stop before reaching the requested
-    // count, put a thin wall loop through the remaining core with the measured width.
-    if (zs.getBool("variableWidthWalls") && kDone < per) {
-        Paths2 core = kDone == 0 ? Paths2(model) : Polygons::offset(model, -kDone * lw);
-        if (!core.empty()) {
-            Paths2 thin = Polygons::offset(core, -lw * 0.3);
-            if (thin.empty()) thin = core;
-            for (const auto& lp : thin) {
-                if (lp.size() < 3) continue;
-                double area = Polygons::pathArea(lp), plen = Polygons::pathLength(lp, true);
-                double est = plen > 1e-6 ? 2.0 * area / plen : lw;
-                double w = Math::clamp(est, lw * 0.5, lw * 1.5);
-                b.emitPolyline(lp, true, Feature::PerimeterInner, (double)zs.perimeterSpeed, w);
+        // Variable-width walls: where fixed-width perimeters stop before reaching the requested
+        // count, put a thin wall loop through the remaining core with the measured width.
+        if (zs.getBool("variableWidthWalls") && kDone < per) {
+            Paths2 core = kDone == 0 ? Paths2(model) : Polygons::offset(model, -kDone * lw);
+            if (!core.empty()) {
+                Paths2 thin = Polygons::offset(core, -lw * 0.3);
+                if (thin.empty()) thin = core;
+                for (const auto& lp : thin) {
+                    if (lp.size() < 3) continue;
+                    double area = Polygons::pathArea(lp), plen = Polygons::pathLength(lp, true);
+                    double est = plen > 1e-6 ? 2.0 * area / plen : lw;
+                    double w = Math::clamp(est, lw * 0.5, lw * 1.5);
+                    b.emitPolyline(lp, true, Feature::PerimeterInner, (double)zs.perimeterSpeed, w);
+                }
             }
         }
-    }
 
-    // Infill: solid top/bottom regions and sparse region.
-    Paths2 region = per > 0 ? Polygons::offset(model, -per * lw) : Paths2(model);
-    if (region.empty()) region = Polygons::offset(model, -std::max(0.0, (double)per - 0.5) * lw);
+        region = per > 0 ? Polygons::offset(model, -per * lw) : Paths2(model);
+        if (region.empty()) region = Polygons::offset(model, -std::max(0.0, (double)per - 0.5) * lw);
+    }
     if (region.empty()) return;
     Paths2 solidRegion;
     Paths2 sparseRegion;
@@ -613,7 +696,8 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     std::function<void(int, int)> progress,
     const std::vector<ModifierVolume>* modifiers,
     const std::vector<PaintRegion>* supportPaints,
-    const std::vector<Vec2>* seamPaintWorld) {
+    const std::vector<Vec2>* seamPaintWorld,
+    int tool) {
     static const std::vector<ZRangeOverride> noRanges;
     const std::vector<ZRangeOverride>& zRanges = zRangesPtr != nullptr ? *zRangesPtr : noRanges;
     SliceResult res;
@@ -677,7 +761,7 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
             if (m.kind == ModifierKind::Settings && !m.overrides.isEmpty() && !m.mesh.empty()) settingsMods.push_back(m);
 
     // Pass 3: toolpaths.
-    Builder b(baseSettings, res.moves);
+    Builder b(baseSettings, res.moves, tool);
 
     // Base infill regions for top-surface detection.
     std::vector<Paths2> baseInfill((size_t)n);
@@ -707,9 +791,11 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     // Support interface layers: the top N layers of every support area are dense roof layers.
     int interfaceLayers = (int)Math::clamp((double)baseSettings.supportInterfaceLayers, 0.0, 10.0);
     std::vector<bool> supportTop((size_t)n, false);
+    bool slopedSupports = Supports::supportTypeIndex(baseSettings) == 4 || Supports::supportTypeIndex(baseSettings) == 5;
     for (int i = 0; i < n; ++i) {
         if (supportPolys[i].empty()) continue;
         if (i + 1 >= n || supportPolys[i + 1].empty()) { supportTop[i] = true; continue; }
+        if (slopedSupports) continue; // Fan/gusset grow downward; only the contact layer is a roof.
         Paths2 diff = Polygons::difference(supportPolys[i], supportPolys[i + 1]);
         if (!diff.empty() && Polygons::pathsArea(diff) > 0.25) supportTop[i] = true;
     }
@@ -891,4 +977,29 @@ std::string formatFilament(double mm) {
 }
 
 } // namespace Slicer
+
+namespace Simulation {
+
+double totalTime(const SliceResult& result) {
+    return result.stats.timeSeconds;
+}
+
+Vec3 toolheadPosition(const SliceResult& result, double timeSeconds) {
+    if (result.moves.empty()) return Vec3(0, 0, 0);
+    if (timeSeconds <= 0.0) return result.moves.front().from;
+    double t = 0.0;
+    for (const auto& m : result.moves) {
+        double len = (m.to - m.from).length();
+        double moveTime = len > 1e-9 ? len / std::max(1.0, m.speed) : std::abs(m.extrusion) / std::max(1.0, m.speed);
+        if (t + moveTime >= timeSeconds) {
+            double f = moveTime > 1e-9 ? (timeSeconds - t) / moveTime : 1.0;
+            f = Math::clamp(f, 0.0, 1.0);
+            return m.from + (m.to - m.from) * f;
+        }
+        t += moveTime;
+    }
+    return result.moves.back().to;
+}
+
+} // namespace Simulation
 } // namespace ss

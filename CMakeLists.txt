@@ -45,8 +45,12 @@ add_library(slicerstudio_core STATIC
   src/core/GCode.cpp
   src/core/Profiles.cpp
   src/core/Arranger.cpp
+  src/core/Calibration.cpp
   src/core/CpuAffinity.cpp
   src/core/DuetClient.cpp
+  src/core/GCode3mf.cpp
+  src/core/MeshTools.cpp
+  src/core/TextEmboss.cpp
   src/core/WorkSession.cpp
   src/core/WorkSession.Project.cpp)
 target_include_directories(slicerstudio_core PUBLIC src/core third_party/nlohmann third_party/httplib)

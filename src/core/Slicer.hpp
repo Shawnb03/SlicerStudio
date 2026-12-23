@@ -26,6 +26,7 @@ struct ToolMove {
     double extrusion = 0; // mm of filament: > 0 extrude, < 0 retract, 0 no filament move
     Feature feature = Feature::Travel;
     int layer = 0;
+    int tool = 0;         // extruder / tool index 0..15
 };
 
 struct FeatureStats {
@@ -74,11 +75,18 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     std::function<void(int, int)> progress = nullptr,
     const std::vector<ModifierVolume>* modifiers = nullptr,
     const std::vector<PaintRegion>* supportPaints = nullptr,
-    const std::vector<Vec2>* seamPaintWorld = nullptr);
+    const std::vector<Vec2>* seamPaintWorld = nullptr,
+    int tool = 0);
 
 void finalizeStats(SliceStats& stats, const Settings& settings);
 std::string formatDuration(double seconds);
 std::string formatFilament(double mm);
 } // namespace Slicer
+
+// Machine simulation helper: interpolated toolhead position at a time along the sliced moves.
+namespace Simulation {
+double totalTime(const SliceResult& result);
+Vec3 toolheadPosition(const SliceResult& result, double timeSeconds);
+} // namespace Simulation
 
 } // namespace ss

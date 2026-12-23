@@ -143,6 +143,19 @@ bool WorkSession::saveProject(const std::string& path) {
             json prof = json::array();
             for (const auto& v : p.settings.zContourProfile) prof.push_back(json::array({v.x, v.y}));
             po["zContourProfile"] = prof;
+            json exs = json::array();
+            for (const auto& e : p.settings.extruders) {
+                json eo = json::object();
+                eo["material"] = e.material;
+                eo["color"] = e.color;
+                eo["nozzle"] = e.nozzle;
+                eo["filamentDiameter"] = e.filamentDiameter;
+                eo["filamentDensity"] = e.filamentDensity;
+                eo["nozzleTemp"] = e.nozzleTemp;
+                eo["nozzleTempFirstLayer"] = e.nozzleTempFirstLayer;
+                exs.push_back(eo);
+            }
+            po["extruders"] = exs;
             json ranges = json::array();
             for (const auto& r : p.zRanges) {
                 json ro = json::object();
@@ -194,6 +207,7 @@ bool WorkSession::saveProject(const std::string& path) {
             jo["overrides"] = deltaToJson(o.overrides);
             jo["color"] = json::array({(int)o.color.r, (int)o.color.g, (int)o.color.b});
             jo["plateIndex"] = o.plateIndex;
+            jo["extruder"] = o.extruder;
 
             // Modifier volumes: their meshes are always stored as project assets.
             json mods = json::array();
@@ -235,6 +249,18 @@ bool WorkSession::saveProject(const std::string& path) {
             json seams = json::array();
             for (const auto& p : o.seamPaints) seams.push_back(json::array({p.x, p.y}));
             jo["seamPaints"] = seams;
+
+            json mpaints = json::array();
+            for (const auto& mp : o.materialPaints) {
+                json pts = json::array();
+                for (const auto& p : mp.points) pts.push_back(json::array({p.x, p.y}));
+                json mo = json::object();
+                mo["tool"] = mp.tool;
+                mo["radius"] = mp.radius;
+                mo["points"] = pts;
+                mpaints.push_back(mo);
+            }
+            jo["materialPaints"] = mpaints;
             objs.push_back(jo);
         }
         root["objects"] = objs;
@@ -292,6 +318,24 @@ bool WorkSession::openProject(const std::string& path) {
                 }
                 p.settings.zContourProfile = list;
             }
+            if (const json* exs = child(pn, "extruders"); exs && exs->is_array()) {
+                std::vector<Extruder> list;
+                for (const auto& en : *exs) {
+                    if (!en.is_object()) continue;
+                    Extruder e;
+                    e.material = strField(en, "material", e.material);
+                    e.color = strField(en, "color", e.color);
+                    e.nozzle = dblField(en, "nozzle", e.nozzle);
+                    e.filamentDiameter = dblField(en, "filamentDiameter", e.filamentDiameter);
+                    e.filamentDensity = dblField(en, "filamentDensity", e.filamentDensity);
+                    e.nozzleTemp = dblField(en, "nozzleTemp", e.nozzleTemp);
+                    e.nozzleTempFirstLayer = dblField(en, "nozzleTempFirstLayer", e.nozzleTempFirstLayer);
+                    list.push_back(e);
+                }
+                if (list.size() > 16) list.resize(16);
+                while (list.size() < 16) list.push_back(Extruder());
+                p.settings.extruders = list;
+            }
             if (const json* ranges = child(pn, "zRanges"); ranges && ranges->is_array()) {
                 for (const auto& rn : *ranges) {
                     if (!rn.is_object()) continue;
@@ -343,6 +387,7 @@ bool WorkSession::openProject(const std::string& path) {
             o.processIndex = intField(jo, "processIndex", -1);
             o.overrides = deltaFromJson(child(jo, "overrides"));
             o.plateIndex = std::max(0, intField(jo, "plateIndex", 0));
+            o.extruder = std::max(0, std::min(15, intField(jo, "extruder", 0)));
             if (o.processIndex >= (int)procs.size()) o.processIndex = -1;
             if (const json* col = child(jo, "color"); col && col->is_array() && col->size() == 3) {
                 o.color = Rgb((unsigned char)byteValue((*col)[0]), (unsigned char)byteValue((*col)[1]),
@@ -389,6 +434,21 @@ bool WorkSession::openProject(const std::string& path) {
                 for (const auto& q : *seams) {
                     if (q.is_array() && q.size() == 2)
                         o.seamPaints.emplace_back(jsonNumber(q[0]), jsonNumber(q[1]));
+                }
+            }
+            if (const json* mpaints = child(jo, "materialPaints"); mpaints && mpaints->is_array()) {
+                for (const auto& mj : *mpaints) {
+                    if (!mj.is_object()) continue;
+                    MaterialPaint mp;
+                    mp.tool = std::max(0, std::min(15, intField(mj, "tool", 0)));
+                    mp.radius = dblField(mj, "radius", 2.5);
+                    if (const json* pts = child(mj, "points"); pts && pts->is_array()) {
+                        for (const auto& q : *pts) {
+                            if (q.is_array() && q.size() == 2)
+                                mp.points.emplace_back(jsonNumber(q[0]), jsonNumber(q[1]));
+                        }
+                    }
+                    if (!mp.points.empty()) o.materialPaints.push_back(std::move(mp));
                 }
             }
             objs.push_back(std::move(o));

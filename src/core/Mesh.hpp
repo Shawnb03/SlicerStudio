@@ -44,6 +44,12 @@ bool isWatertight(const Mesh& mesh);
 Slice2D sliceAtZ(const Mesh& mesh, double z, bool onlyDownwardFaces = false, double minNormalZ = 0.0);
 // Cuts the mesh with a plane and keeps the side the normal points to (keepPositive) or the other side.
 Mesh cut(const Mesh& mesh, Vec3 planePoint, Vec3 planeNormal, bool keepPositive, bool& capOk);
+// Rotates the mesh so the chosen face (triangle index) lies flat on the bed, bounds centred in XY.
+Mesh placeOnFace(const Mesh& mesh, int faceIndex);
+// Reduces the triangle count by vertex clustering. ratio is 0.05..1.0.
+Mesh reduce(const Mesh& mesh, double ratio);
+// Generates `count` closed alignment dowel pins along planeNormal across the plane at planePoint.
+Mesh dowelPins(const Aabb& bounds, Vec3 planePoint, Vec3 planeNormal, int count, double diameter, double length);
 } // namespace MeshOps
 
 // Mesh file loaders (STL, OBJ, 3MF) and binary STL writer.

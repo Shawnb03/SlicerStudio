@@ -271,6 +271,76 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     return output;
 }
 
+// ---------------------------------------------------------------------------------------
+// Fan supports: round fans that start at the overhang and spread down toward the bed.
+// Gusset supports: angled solid gussets under the overhang, built on the +X side.
+// ---------------------------------------------------------------------------------------
+std::vector<Paths2> generateFanSupports(const Mesh& mesh, const Settings& s,
+    const std::vector<double>& layerZ, const std::vector<Paths2>& contours) {
+    int n = (int)layerZ.size();
+    std::vector<Paths2> output(n);
+    auto oh = collectOverhangTriangles(mesh, s);
+    if (oh.empty()) return output;
+    double tanA = std::tan(Math::clamp((double)s.supportFanAngle, 10.0, 80.0) * Math::PI / 180.0);
+    Paths2 bed{bedRect(s)};
+    for (int i = n - 1; i >= 0; --i) {
+        double z = layerZ[i];
+        Paths2 reg;
+        for (const auto& o : oh) {
+            double zTip = o.zMin - (double)s.supportZGap;
+            if (z >= zTip - 1e-9) continue;
+            double depth = zTip - z;
+            double r = std::min(80.0, depth * tanA + (double)s.lineWidth * 0.5);
+            if (r < 0.2) continue;
+            reg.push_back(circlePath(o.centroid, r));
+            for (int k = 0; k < 3; ++k)
+                reg.push_back(circlePath(o.tri[k], r * 0.55));
+        }
+        if (reg.empty()) continue;
+        reg = Polygons::unite(reg);
+        Paths2 grown = Polygons::offset(contours[i], (double)s.supportXYGap);
+        reg = Polygons::difference(reg, grown);
+        reg = Polygons::intersect(reg, bed);
+        output[i] = Polygons::simplify(reg, 0.05);
+    }
+    return output;
+}
+
+std::vector<Paths2> generateGussetSupports(const Mesh& mesh, const Settings& s,
+    const std::vector<double>& layerZ, const std::vector<Paths2>& contours) {
+    int n = (int)layerZ.size();
+    std::vector<Paths2> output(n);
+    auto oh = collectOverhangTriangles(mesh, s);
+    if (oh.empty()) return output;
+    double tanA = std::tan(Math::clamp((double)s.supportGussetAngle, 10.0, 80.0) * Math::PI / 180.0);
+    Paths2 bed{bedRect(s)};
+    for (int i = n - 1; i >= 0; --i) {
+        double z = layerZ[i];
+        Paths2 reg;
+        for (const auto& o : oh) {
+            double zTip = o.zMin - (double)s.supportZGap;
+            if (z >= zTip - 1e-9) continue;
+            double depth = zTip - z;
+            double d = std::min(80.0, depth * tanA + (double)s.lineWidth * 0.5);
+            if (d < 0.2) continue;
+            int steps = std::clamp((int)std::ceil(d / 1.5), 1, 48);
+            for (int k = 0; k <= steps; ++k) {
+                double dx = d * (double)k / (double)steps;
+                Path2 shifted = o.tri;
+                for (auto& p : shifted) p.x += dx;
+                reg.push_back(shifted);
+            }
+        }
+        if (reg.empty()) continue;
+        reg = Polygons::unite(reg);
+        Paths2 grown = Polygons::offset(contours[i], (double)s.supportXYGap);
+        reg = Polygons::difference(reg, grown);
+        reg = Polygons::intersect(reg, bed);
+        output[i] = Polygons::simplify(reg, 0.05);
+    }
+    return output;
+}
+
 bool pointInTriangleXY(const Path2& tri, Vec2 p) {
     if (tri.size() < 3) return false;
     Vec2 a = tri[0], b = tri[1], c = tri[2];
@@ -288,15 +358,18 @@ bool pointInPaths(const Paths2& outline, Vec2 p) { return Polygons::pointInPaths
 
 int supportTypeIndex(const Settings& s) {
     double r = std::nearbyint((double)s.supportType);
-    return (int)Math::clamp(r, 0.0, 3.0);
+    return (int)Math::clamp(r, 0.0, 5.0);
 }
 
 std::string supportTypeName(const Settings& s) {
-    static const std::string names[] = {"Grid", "Snug", "Tree organic", "Tree slim"};
+    static const std::string names[] = {"Grid", "Snug", "Tree organic", "Tree slim", "Fan", "Gusset"};
     return names[supportTypeIndex(s)];
 }
 
-bool isTree(const Settings& s) { return supportTypeIndex(s) >= 2; }
+bool isTree(const Settings& s) {
+    int t = supportTypeIndex(s);
+    return t == 2 || t == 3;
+}
 
 std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vector<double>& layerZ,
     const std::vector<double>& layerH, const std::vector<Paths2>& modelContours,
@@ -306,9 +379,11 @@ std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vec
     if (!s.getBool("supportEnabled")) return empty;
 
     int type = supportTypeIndex(s);
-    std::vector<Paths2> output = isTree(s)
-        ? generateTreeSupports(mesh, s, layerZ, layerH, modelContours, type == 3)
-        : generateNormalSupports(mesh, s, layerZ, modelContours, type == 1);
+    std::vector<Paths2> output;
+    if (type == 4) output = generateFanSupports(mesh, s, layerZ, modelContours);
+    else if (type == 5) output = generateGussetSupports(mesh, s, layerZ, modelContours);
+    else if (isTree(s)) output = generateTreeSupports(mesh, s, layerZ, layerH, modelContours, type == 3);
+    else output = generateNormalSupports(mesh, s, layerZ, modelContours, type == 1);
 
     // Support enforcers from modifier volumes: full XY footprint from the bed up to the volume top.
     if (modifiers != nullptr) {

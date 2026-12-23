@@ -52,7 +52,7 @@ and the work did not stall on it.
 | Requested feature | SlicerStudio implementation | Status | Limits / notes |
 | --- | --- | --- | --- |
 | Modifier meshes for settings | Mesh or Models context menu > Add Settings Modifier...; STL/OBJ/3MF volume, position relative to the model | **Partial** | Splits each layer's outline into zones inside/outside the modifier footprint and prints the inside zone with the overridden settings (e.g. `infillDensity = 100` solid insert). Not a full re-slice: layer height inside a modifier is not changed; meshes in one project are re-loaded for slicing. |
-| Per-object modifiers | 42 per-object override keys (`Object Settings...`); stored per model and saved in projects | **Done** | Covers layer heights (incl. layer spacing), perimeters, infill, supports, speeds, seam, ironing, fuzzy skin, scarf, gap fill, walls, interface. |
+| Per-object modifiers | 62 per-object override keys (`Object Settings...`); stored per model and saved in projects | **Done** | Covers layer heights (incl. layer spacing), perimeters, infill, supports, speeds, seam, ironing, fuzzy skin, scarf, gap fill, walls, interface. |
 | Paint-on support enforcers | Tools > Paint Support Enforcer; click/drag on the model surface | **Done (approximation)** | Brush dabs on the world XY plane; each enforcer column runs from the bed to the lowest overhang above the dab. Not a mesh-accurate surface patch. |
 | Paint-on support blockers | Tools > Paint Support Blocker | **Done (approximation)** | Brush dabs subtract support area (circles) on layers where supports would print. Overrides generated support; does not block supports of other models. |
 | Support blocker / enforcer volumes | Add Support Blocker Volume / Add Support Enforcer Volume | **Done (approximation)** | XY footprint of the volume for all layers (blocker) or bed-to-overhang column (enforcer). |
@@ -147,7 +147,7 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 | Cut | Axis-aligned plane, capped, both parts | Partial | No free-form plane, no connectors. |
 | Measurement | Two-point distance, hits model or bed | Partial | No snapping or angle tools. |
 | Per-process settings with tabs | 7 tabs, 69 settings | Done | Defaults match the owner's printer. |
-| Per-model variable settings | 42 per-object override keys + Z-range variable settings | Done (subset) | No variable-settings wizard with a viewport slider. |
+| Per-model variable settings | 62 per-object override keys + Z-range variable settings | Done (subset) | No variable-settings wizard with a viewport slider. |
 | Process assignment per model | Model list context menu, `[process]` | Done | Processes not colour-coded on the 3D models. |
 | Preview: toolpaths by feature type | 12 legend types incl. Support interface, Gap fill, Ironing | Done | |
 | Preview: layer and speed sliders | Layer slider, speed slider (moves per tick), Play/Pause | Done | |

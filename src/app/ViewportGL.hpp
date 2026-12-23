@@ -21,7 +21,7 @@ class QPainter;
 
 namespace ssgui {
 
-enum class ViewTool { Select, Move, Scale, Rotate, Mirror, Cut, Measure, PaintSupport, PaintSeam };
+enum class ViewTool { Select, Move, Scale, Rotate, Mirror, Cut, Measure, PaintSupport, PaintSeam, PaintMaterial };
 enum class ViewMode { Prepare, Preview };
 
 struct VtxBatch;
@@ -42,6 +42,8 @@ public:
     // Paint tool: true = support blocker stroke, false = support enforcer stroke.
     bool paintBlocker = false;
     double paintRadius = 2.5;
+    // Tool number (0..15) used by the PaintMaterial tool.
+    int materialTool = 1;
 
     void setObjects(std::vector<ss::SceneObject>* objects);
     // Marks the scene for a redraw (objects or settings changed without a setter call).
@@ -59,6 +61,8 @@ public:
     void setCurrentLayer(int layer, int moveLimit = -1);
     void setShowModelInPreview(bool v);
     void setFeatureVisible(ss::Feature f, bool v);
+    // Machine simulation: shows a toolhead marker at the given tool position.
+    void setToolhead(bool visible, const ss::Vec3& pos);
 
     void clearMeasure();
     void resetView();
@@ -148,6 +152,9 @@ private:
 
     bool painting_ = false;
     ss::SupportPaint* paintStroke_ = nullptr;
+    ss::MaterialPaint* materialStroke_ = nullptr;
+    bool toolheadVisible_ = false;
+    ss::Vec3 toolheadPos_;
 
     std::vector<ss::Vec3> measure_;
 

@@ -55,6 +55,24 @@ std::vector<Vec2> SceneObject::worldSeamPaints() const {
     return list;
 }
 
+std::vector<MaterialPaint> SceneObject::worldMaterialPaints() const {
+    std::vector<MaterialPaint> list;
+    if (materialPaints.empty()) return list;
+    Mat4 m = matrix();
+    for (const auto& mp : materialPaints) {
+        if (mp.points.empty()) continue;
+        MaterialPaint w;
+        w.tool = mp.tool;
+        w.radius = mp.radius;
+        for (const auto& p : mp.points) {
+            Vec3 q = m.apply(Vec3(p.x, p.y, 0));
+            w.points.emplace_back(q.x, q.y);
+        }
+        list.push_back(std::move(w));
+    }
+    return list;
+}
+
 void SceneObject::placeOnBed() {
     if (mesh.empty()) return;
     Aabb b = worldBounds();
@@ -87,6 +105,8 @@ SceneObject SceneObject::clone() const {
     for (const auto& m : modifiers) o.modifiers.push_back(m.clone());
     for (const auto& sp : supportPaints) o.supportPaints.push_back(sp.clone());
     o.seamPaints = seamPaints;
+    o.extruder = extruder;
+    for (const auto& mp : materialPaints) o.materialPaints.push_back(mp.clone());
     return o;
 }
 

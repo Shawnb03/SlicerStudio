@@ -58,7 +58,17 @@ public:
 
     // Models
     SceneObject* loadModel(const std::string& path, bool repair = false);
+    // Adds a mesh as a new model object, centred and resting on the bed.
+    SceneObject* addMeshObject(const Mesh& mesh, const std::string& name);
     std::string repairObject(SceneObject& o);
+    // Rotates the object so the chosen face rests on the bed.
+    bool placeOnFace(SceneObject& o, int faceIndex);
+    // Reduces the triangle count by vertex clustering (ratio 0.05..1.0).
+    bool reduceObject(SceneObject& o, double ratio);
+    // Cuts the object with a free-form plane (world coordinates). Optionally keeps both parts
+    // and adds separate alignment dowel pin objects across the cut.
+    bool cutObject(SceneObject& o, Vec3 planePointWorld, Vec3 planeNormalWorld, bool keepPositive,
+        bool keepBoth, bool addDowels, double dowelDiameter = 6.0, double dowelLength = 12.0);
     ModifierVolume* addModifier(SceneObject& parent, const std::string& meshPath, ModifierKind kind);
 
     // Slicing
@@ -73,6 +83,8 @@ public:
     // G-code
     std::string buildGcode();
     bool exportGcode(const std::string& path);
+    // Exports the G-code inside a .gcode.3mf archive (Orca/Bambu style).
+    bool exportGcode3mf(const std::string& path);
     // Runs the post-processing command. {file} (or the argument) is the saved G-code path.
     static std::string runPostProcess(const std::string& script, const std::string& gcodePath, const Settings& s, const std::string& modelName);
 

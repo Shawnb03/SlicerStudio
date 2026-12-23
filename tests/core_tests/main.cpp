@@ -1,7 +1,10 @@
 // SlicerStudio core tests: loaders, mesh operations, slicing, supports, Z contouring, G-code, session.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "Arranger.hpp"
+#include "Calibration.hpp"
 #include "GCode.hpp"
+#include "GCode3mf.hpp"
+#include "TextEmboss.hpp"
 #include "Mesh.hpp"
 #include "Polygons.hpp"
 #include "Scene.hpp"
@@ -569,7 +572,7 @@ static void testInfillAndOverrides() {
     const SettingDef* def = SettingsTable::find("layerHeight");
     check(def != nullptr && def->type == SettingType::Double, "setting definition lookup");
     check(SettingsTable::Defs.size() >= 50, "settings table has all fields");
-    check(SettingsTable::overrideKeys().size() == 42, "42 override keys");
+    check(SettingsTable::overrideKeys().size() == 62, "62 override keys");
 }
 
 static void testBrimAndFirstLayer() {
@@ -1156,6 +1159,351 @@ static void testProfilesAndSnapshots() {
     fs::remove_all(tmp, ec);
 }
 
+static void testWallsAndOverrides() {
+    Settings s;
+    s.layerHeight = 0.2; s.firstLayerHeight = 0.2; s.perimeters = 3; s.lineWidth = 0.4;
+    s.infillDensity = 0; s.skirtLoops = 0; s.brimWidth = 0;
+    Mesh thin = makeBox(1.0, 14, 4);
+    SliceResult fixed = Slicer::sliceMesh(thin, s);
+    s.arachneWalls = 1; s.arachneMinWidth = 0.15; s.arachneMaxWidth = 0.7;
+    SliceResult arachne = Slicer::sliceMesh(thin, s);
+    check(fixed.ok && arachne.ok, "thin wall slices with fixed and Arachne walls");
+    double fixedPerim = fixed.stats.byFeature[(int)Feature::PerimeterOuter].filamentMm +
+                        fixed.stats.byFeature[(int)Feature::PerimeterInner].filamentMm;
+    double arachnePerim = arachne.stats.byFeature[(int)Feature::PerimeterOuter].filamentMm +
+                          arachne.stats.byFeature[(int)Feature::PerimeterInner].filamentMm;
+    check(arachnePerim > fixedPerim * 1.05, "Arachne variable-width walls fill more of a thin wall");
+    // White-box check: Arachne uses wider and thinner loops than the nominal width.
+    SliceResult arachne2 = Slicer::sliceMesh(makeBox(1.4, 14, 4), s);
+    check(arachne2.ok, "1.4 mm wall slices with Arachne");
+    double minRatio = 1e9;
+    for (const auto& m : arachne2.moves) {
+        if (m.feature != Feature::PerimeterOuter && m.feature != Feature::PerimeterInner) continue;
+        double len = (m.to - m.from).length();
+        if (len < 1e-6 || m.extrusion <= 0) continue;
+        minRatio = std::min(minRatio, m.extrusion / len);
+    }
+    double baseRatio = 1e9;
+    for (const auto& m : fixed.moves) {
+        if (m.feature != Feature::PerimeterOuter && m.feature != Feature::PerimeterInner) continue;
+        double len = (m.to - m.from).length();
+        if (len < 1e-6 || m.extrusion <= 0) continue;
+        baseRatio = std::min(baseRatio, m.extrusion / len);
+    }
+    double maxRatio = 0;
+    for (const auto& m : arachne2.moves) {
+        if (m.feature != Feature::PerimeterOuter && m.feature != Feature::PerimeterInner) continue;
+        double len = (m.to - m.from).length();
+        if (len < 1e-6 || m.extrusion <= 0) continue;
+        maxRatio = std::max(maxRatio, m.extrusion / len);
+    }
+    double minBase = 1e9, maxBase = 0;
+    for (const auto& m : fixed.moves) {
+        if (m.feature != Feature::PerimeterOuter && m.feature != Feature::PerimeterInner) continue;
+        double len = (m.to - m.from).length();
+        if (len < 1e-6 || m.extrusion <= 0) continue;
+        minBase = std::min(minBase, m.extrusion / len);
+        maxBase = std::max(maxBase, m.extrusion / len);
+    }
+    (void)baseRatio;
+    check(maxRatio > maxBase * 1.02 && minRatio < maxBase * 0.98,
+          "Arachne walls vary the extrusion width above and below the nominal width");
+
+    // Per-feature overrides.
+    Settings base;
+    base.layerHeight = 0.2; base.firstLayerHeight = 0.2; base.infillDensity = 40;
+    Mesh box = makeBox(24, 24, 6);
+    SliceResult plain = Slicer::sliceMesh(box, base);
+    Settings flow = base;
+    flow.flowInfill = 0.5;
+    SliceResult half = Slicer::sliceMesh(box, flow);
+    double baseInfill = plain.stats.byFeature[(int)Feature::Infill].filamentMm;
+    double halfInfill = half.stats.byFeature[(int)Feature::Infill].filamentMm;
+    check(baseInfill > 0 && std::abs(halfInfill - baseInfill * 0.5) < baseInfill * 0.08,
+          "per-feature flow override scales sparse infill extrusion");
+    Settings wide = base;
+    wide.outerWallWidth = 0.8;
+    SliceResult wideOuter = Slicer::sliceMesh(box, wide);
+    check(wideOuter.stats.byFeature[(int)Feature::PerimeterOuter].filamentMm >
+              plain.stats.byFeature[(int)Feature::PerimeterOuter].filamentMm * 1.5,
+          "outer wall width override widens the outer wall");
+    // Per-layer variable height profile (manual Z contour mode).
+    Settings manual;
+    manual.layerHeight = 0.2; manual.firstLayerHeight = 0.2;
+    manual.zContourEnabled = 1; manual.zContourMode = 1;
+    manual.zContourMinHeight = 0.08; manual.zContourMaxHeight = 0.5;
+    manual.zContourProfile = {Vec2(0.0, 0.1), Vec2(0.4, 0.5), Vec2(1.6, 0.5), Vec2(2.0, 0.1), Vec2(4.0, 0.1)};
+    auto manualLayers = Slicer::computeLayers(makeBox(10, 10, 4), manual);
+    double minH = 1e9, maxH = 0;
+    for (const auto& l : manualLayers) { minH = std::min(minH, l.height); maxH = std::max(maxH, l.height); }
+    check(manualLayers.size() > 5 && minH < 0.16 && maxH > 0.4,
+          "manual variable layer-height profile changes layer heights along Z");
+}
+
+static void testMultiExtruderAndSettings() {
+    Settings s;
+    s.layerHeight = 0.2; s.firstLayerHeight = 0.2;
+    SliceResult r = Slicer::sliceMesh(makeBox(12, 12, 4), s);
+    s.pressureAdvance = 0.04;
+    s.inputShapingEnabled = 1; s.inputShapingType = 2; s.inputShapingFreqX = 45; s.inputShapingFreqY = 38;
+    std::string duet = GCodeWriter::writeGcode(r, s, "part");
+    check(duet.find("M572 D0 S0.040") != std::string::npos, "Duet G-code sets pressure advance (M572)");
+    check(duet.find("M593 P\"zvd\" F45.0") != std::string::npos, "Duet G-code sets input shaping (M593)");
+    Settings kl = s; kl.gcodeFlavor = 2;
+    std::string klipper = GCodeWriter::writeGcode(r, kl, "part");
+    check(klipper.find("SET_PRESSURE_ADVANCE ADVANCE=0.040") != std::string::npos,
+          "Klipper G-code sets pressure advance");
+    check(klipper.find("SET_INPUT_SHAPER SHAPER_TYPE=zvd SHAPER_FREQ_X=45.0 SHAPER_FREQ_Y=38.0") != std::string::npos,
+          "Klipper G-code sets input shaping");
+    Settings ml = s; ml.gcodeFlavor = 1;
+    std::string marlin = GCodeWriter::writeGcode(r, ml, "part");
+    check(marlin.find("M900 K0.040") != std::string::npos, "Marlin G-code sets linear advance (M900)");
+
+    WorkSession session;
+    session.activeProcessObj().settings.layerHeight = 0.2;
+    session.activeProcessObj().settings.firstLayerHeight = 0.2;
+    session.activeProcessObj().settings.primeTowerEnabled = 1;
+    session.activeProcessObj().settings.extruderCount = 16;
+    session.activeProcessObj().settings.extruders.resize(16);
+    session.activeProcessObj().settings.extruders[15].nozzleTemp = 250;
+    session.activeProcessObj().settings.extruders[15].nozzleTempFirstLayer = 250;
+    SceneObject* a = session.addMeshObject(makeBox(12, 12, 4), "A");
+    SceneObject* b = session.addMeshObject(makeBox(12, 12, 4, 20, 0, 0), "B");
+    a->position = Vec3(-12, 0, 0);
+    b->position = Vec3(12, 0, 0);
+    b->extruder = 15;
+    session.objects[0].materialPaints.clear();
+    bool sliced = session.sliceAll();
+    check(sliced && session.hasResult(), "multi-tool plate slices");
+    bool has0 = false, has15 = false, tower = false;
+    for (const auto& m : session.result->moves) {
+        if (m.tool == 0) has0 = true;
+        if (m.tool == 15) has15 = true;
+        if (m.feature == Feature::PrimeTower) tower = true;
+    }
+    check(has0 && has15, "moves keep tool 0 and tool 15 for 16-tool support");
+    check(tower, "prime tower moves are generated for multi-tool prints");
+    std::string g = session.buildGcode();
+    check(g.find("T15 ; select tool 15") != std::string::npos, "G-code selects tool T15");
+    check(g.find("G10 P15 R250 S250") != std::string::npos, "Duet G-code heats tool 15 with G10 P15");
+    check(g.find(";TYPE:PrimeTower") != std::string::npos, "G-code includes the prime tower type");
+
+    // Multi-material painting overrides the tool inside a painted stroke.
+    WorkSession paint;
+    paint.activeProcessObj().settings.layerHeight = 0.2;
+    paint.activeProcessObj().settings.firstLayerHeight = 0.2;
+    paint.activeProcessObj().settings.infillDensity = 20;
+    paint.activeProcessObj().settings.extruderCount = 2;
+    SceneObject* o = paint.addMeshObject(makeBox(24, 24, 4), "Painted");
+    MaterialPaint mp;
+    mp.tool = 1;
+    mp.radius = 10.0;
+    mp.points.emplace_back(0.0, 0.0);
+    o->materialPaints.push_back(mp);
+    bool ps = paint.sliceAll();
+    check(ps && paint.hasResult(), "painted multi-material model slices");
+    bool tool1 = false, tool0 = false;
+    if (paint.result) {
+        for (const auto& m : paint.result->moves) {
+            if (m.tool == 1) tool1 = true;
+            if (m.tool == 0) tool0 = true;
+        }
+    }
+    check(tool1 && tool0, "multi-material paint puts tool 1 moves inside the painted stroke");
+    std::string pg = paint.buildGcode();
+    check(pg.find("T1 ; select tool 1") != std::string::npos, "multi-material paint adds a T1 tool change");
+
+    // Project round trip keeps extruders, per-object extruder and material paint.
+    fs::path tmp = fs::temp_directory_path() / ("ss_new_" + std::to_string(pid()));
+    fs::create_directories(tmp);
+    paint.objects[0].extruder = 1;
+    std::string proj = (tmp / "new.slicerstudio").string();
+    bool saved = paint.saveProject(proj);
+    WorkSession loaded;
+    bool opened = saved && loaded.openProject(proj);
+    check(opened && loaded.objects.size() == 1 && loaded.objects[0].extruder == 1 &&
+              loaded.objects[0].materialPaints.size() == 1 && loaded.objects[0].materialPaints[0].tool == 1,
+          "project keeps per-object extruder and material paint");
+    check(opened && loaded.activeProcessObj().settings.extruders.size() == 16,
+          "project keeps 16 extruders");
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+static void testCalibrationAndEmboss() {
+    Settings s;
+    auto types = Calibration::types();
+    check(types.size() == 6, "six calibration generators are listed");
+    for (const auto& t : types) {
+        std::string g = Calibration::generate(t, s);
+        check(!g.empty() && g.find("; calibration: " + t) != std::string::npos,
+              "calibration generator writes a header: " + t);
+        check(g.find("G28") != std::string::npos && g.find("M84") != std::string::npos,
+              "calibration G-code has start and end: " + t);
+        check(g.find("G1 X") != std::string::npos, "calibration G-code has test moves: " + t);
+    }
+    check(Calibration::generate("nope", s).empty(), "unknown calibration type returns empty G-code");
+    fs::path tmp = fs::temp_directory_path() / ("ss_cal_" + std::to_string(pid()));
+    fs::create_directories(tmp);
+    fs::path calFile = tmp / "temp.gcode";
+    check(Calibration::save("temperature", s, calFile.string()) && fs::exists(calFile),
+          "calibration G-code saves to a file");
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+
+    Mesh text = TextEmboss::create("A1", 10, 2, 0.8);
+    Aabb tb = text.bounds();
+    check(!text.empty() && text.triangleCount() > 50, "embossed text creates a triangle mesh");
+    check(tb.valid() && std::abs(tb.min.z) < 1e-6 && std::abs(tb.max.z - 2.0) < 1e-6,
+          "embossed text has the requested depth from z=0");
+    check(!TextEmboss::create("  ", 10, 2, 0.8).empty() == false, "blank text returns an empty mesh");
+}
+
+static void testMeshToolsAndExport() {
+    Mesh box = makeBox(20, 10, 5);
+    Mesh top = MeshOps::placeOnFace(box, 2); // top face down
+    Aabb b1 = top.bounds();
+    check(b1.valid() && std::abs(b1.min.z) < 1e-6 && std::abs(b1.size().x - 20) < 1e-6 &&
+              std::abs(b1.size().y - 10) < 1e-6 && std::abs(b1.size().z - 5) < 1e-6,
+          "place on face keeps a box flat on the bed");
+    Mesh side = MeshOps::placeOnFace(box, 4); // front face (-Y) down
+    Aabb b2 = side.bounds();
+    check(b2.valid() && std::abs(b2.min.z) < 1e-6 && std::abs(b2.size().z - 10) < 1e-6,
+          "place on face turns a side face down and rests it on the bed");
+
+    Mesh sphere = makeSphere(15, 12, 24, 0);
+    int before = sphere.triangleCount();
+    Mesh reduced = MeshOps::reduce(sphere, 0.5);
+    check(!reduced.empty() && reduced.triangleCount() < (int)(before * 0.7) && reduced.triangleCount() > 10,
+          "mesh reduction cuts the triangle count");
+    Settings rs;
+    rs.layerHeight = 0.3; rs.firstLayerHeight = 0.3;
+    SliceResult rr = Slicer::sliceMesh(MeshOps::transform(reduced, Mat4::translation(Vec3(0, 0, 15))), rs);
+    check(rr.ok && rr.layers.size() > 10, "reduced mesh still slices");
+
+    Mesh pins = MeshOps::dowelPins(box.bounds(), Vec3(0, 0, 2.5), Vec3(0, 0, 1), 4, 6, 12);
+    Aabb pb = pins.bounds();
+    check(!pins.empty() && pins.triangleCount() > 100 && std::abs(pb.size().z - 12) < 1e-6,
+          "dowel connector pins are generated across the cut plane");
+
+    WorkSession session;
+    session.activeProcessObj().settings.layerHeight = 0.2;
+    session.activeProcessObj().settings.firstLayerHeight = 0.2;
+    SceneObject* o = session.addMeshObject(makeBox(20, 20, 10), "CutMe");
+    check(o != nullptr && session.placeOnFace(*o, 4) && std::abs(session.objects[0].worldBounds().size().z - 20) < 1e-6,
+          "session place on face rotates the model");
+    session.reduceObject(session.objects[0], 0.9);
+    openProjectDummy:;
+    SceneObject* c = session.addMeshObject(makeBox(20, 20, 10), "CutPart");
+    size_t beforeObjs = session.objects.size();
+    bool cutOk = session.cutObject(*c, Vec3(0, 0, 5), Vec3(1, 0, 1), true, true, true, 5, 10);
+    check(cutOk && session.objects.size() == beforeObjs + 2, "free-form cut makes both parts and dowels");
+    bool anyDowels = false;
+    for (const auto& so : session.objects) {
+        if (so.name.find("dowels") != std::string::npos && !so.mesh.empty()) anyDowels = true;
+    }
+    check(anyDowels, "dowel object exists after the cut");
+
+    // Machine simulation helper.
+    Settings sim;
+    sim.layerHeight = 0.2; sim.firstLayerHeight = 0.2;
+    SliceResult sr = Slicer::sliceMesh(makeBox(12, 12, 4), sim);
+    double total = Simulation::totalTime(sr);
+    Vec3 start = Simulation::toolheadPosition(sr, 0.0);
+    Vec3 mid = Simulation::toolheadPosition(sr, total * 0.5);
+    check(sr.ok && total > 0 && mid.z >= 0 && mid.z <= 4.5, "simulation reports the toolhead position along the path");
+    (void)start;
+
+    // .gcode.3mf export and archive check.
+    fs::path tmp = fs::temp_directory_path() / ("ss_3mf_" + std::to_string(pid()));
+    fs::create_directories(tmp);
+    WorkSession exportS;
+    exportS.activeProcessObj().settings.layerHeight = 0.2;
+    exportS.activeProcessObj().settings.firstLayerHeight = 0.2;
+    exportS.addMeshObject(makeBox(12, 12, 4), "Cube");
+    fs::path gp = tmp / "cube.gcode.3mf";
+    bool exp = exportS.sliceAll() && exportS.exportGcode3mf(gp.string());
+    check(exp && fs::exists(gp) && fs::file_size(gp) > 100, ".gcode.3mf export writes a file");
+    if (exp) {
+        mz_zip_archive zip{};
+        bool opened = mz_zip_reader_init_file(&zip, gp.string().c_str(), 0) != 0;
+        check(opened, ".gcode.3mf opens as a zip archive");
+        if (opened) {
+            int gi = mz_zip_reader_locate_file(&zip, "Metadata/plate_1.gcode", nullptr, 0);
+            check(gi >= 0, ".gcode.3mf contains Metadata/plate_1.gcode");
+            if (gi >= 0) {
+                size_t sz = 0;
+                void* d = mz_zip_reader_extract_to_heap(&zip, (mz_uint)gi, &sz, 0);
+                std::string content = d ? std::string((const char*)d, sz) : std::string();
+                if (d) mz_free(d);
+                check(content.find("; generated by SlicerStudio") != std::string::npos &&
+                          content.find("G1 X") != std::string::npos,
+                      ".gcode.3mf gcode entry contains the sliced G-code");
+            }
+            check(mz_zip_reader_locate_file(&zip, "3D/3dmodel.model", nullptr, 0) >= 0,
+                  ".gcode.3mf contains a 3D model part");
+            mz_zip_reader_end(&zip);
+        }
+    }
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+static void testSupportTypesAndProfileImport() {
+    Settings s;
+    s.layerHeight = 0.4; s.firstLayerHeight = 0.4;
+    s.supportEnabled = 1; s.supportThresholdAngle = 45;
+    Mesh table = makeTable();
+    s.supportType = 4;
+    SliceResult fan = Slicer::sliceMesh(table, s);
+    check(fan.ok && Supports::supportTypeName(s) == "Fan" && hasFeature(fan, Feature::Support),
+          "fan support type generates support moves");
+    s.supportType = 5;
+    SliceResult gusset = Slicer::sliceMesh(table, s);
+    check(gusset.ok && Supports::supportTypeName(s) == "Gusset" && hasFeature(gusset, Feature::Support),
+          "gusset support type generates support moves");
+
+    fs::path tmp = fs::temp_directory_path() / ("ss_imp_" + std::to_string(pid()));
+    fs::create_directories(tmp);
+    fs::path ini = tmp / "prusa.ini";
+    {
+        std::ofstream f(ini);
+        f << "[printer_model]\nprinter_model = Prusa MK4\nbed_shape = 0x0,250x0,250x210,0x210\n"
+             "max_print_height = 220\nnozzle_diameter = 0.6\nfilament_type = PETG\n"
+             "filament_diameter = 1.75\nfilament_density = 1.27\ntemperature = 240\n"
+             "first_layer_temperature = 245\nbed_temperature = 85\nfirst_layer_bed_temperature = 90\n"
+             "gcode_flavor = marlin2\n";
+    }
+    PrinterProfile pi;
+    std::string fmt;
+    bool okIni = PrinterProfile::importExternal(ini.string(), pi, &fmt);
+    check(okIni && pi.printer == "Prusa MK4" && pi.bedX == 250 && pi.bedY == 210 && pi.bedZ == 220,
+          "PrusaSlicer INI import reads printer name and bed size");
+    check(okIni && pi.nozzle == 0.6 && pi.filamentName == "PETG" && pi.nozzleTemp == 240 &&
+              pi.nozzleTempFirstLayer == 245 && pi.bedTemp == 85 && pi.bedTempFirstLayer == 90 && pi.flavor == 1,
+          "PrusaSlicer INI import reads nozzle, filament, temperatures and flavour");
+
+    fs::path oj = tmp / "bambu.json";
+    {
+        std::ofstream f(oj);
+        f << "{\"printer_settings_id\":\"Bambu X1C\",\"printer_model\":\"Bambu Lab X1 Carbon\","
+             "\"printable_area\":[\"0x0\",\"256x256\"],\"printable_height\":\"256\","
+             "\"nozzle_diameter\":[\"0.4\"],\"filament_type\":[\"PLA\"],\"filament_diameter\":[\"1.75\"],"
+             "\"filament_density\":[\"1.24\"],\"nozzle_temperature\":[\"220\"],"
+             "\"nozzle_temperature_initial_layer\":[\"225\"],\"hot_plate_temp\":[\"65\"],"
+             "\"hot_plate_temp_initial_layer\":[\"65\"],\"gcode_flavor\":\"marlin\"}\n";
+    }
+    PrinterProfile pj;
+    bool okJson = PrinterProfile::importExternal(oj.string(), pj, &fmt);
+    check(okJson && pj.name == "Bambu X1C" && pj.bedX == 256 && pj.bedY == 256 && pj.bedZ == 256,
+          "Orca/Bambu JSON import reads printer name and bed size");
+    check(okJson && pj.nozzle == 0.4 && pj.filamentName == "PLA" && pj.nozzleTemp == 220 &&
+              pj.nozzleTempFirstLayer == 225 && pj.bedTemp == 65 && pj.flavor == 1,
+          "Orca/Bambu JSON import reads nozzle, filament, temperatures and flavour");
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 int main() {
     std::cout << "SlicerStudio core tests (" << Slicer::VERSION << ")" << std::endl;
     testLoaders();
@@ -1172,6 +1520,11 @@ int main() {
     testZRangeLayerHeight();
     testArrangeAndPlates();
     testProfilesAndSnapshots();
+    testWallsAndOverrides();
+    testMultiExtruderAndSettings();
+    testCalibrationAndEmboss();
+    testMeshToolsAndExport();
+    testSupportTypesAndProfileImport();
     std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
     return g_failures == 0 ? 0 : 1;
 }

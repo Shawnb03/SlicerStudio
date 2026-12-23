@@ -23,6 +23,7 @@ std::string featureName(Feature f) {
         case Feature::SupportInterface: return "SupportInterface";
         case Feature::GapFill: return "GapFill";
         case Feature::Ironing: return "Ironing";
+        case Feature::PrimeTower: return "PrimeTower";
         default: return "Custom";
     }
 }
@@ -50,7 +51,11 @@ const std::vector<std::string>& overrideKeys() {
         "zContourEnabled", "zContourMinHeight", "zContourMaxHeight", "fanSpeed", "retractEnabled",
         "seamPosition", "ironingEnabled", "ironingSpeed", "ironingFlow", "fuzzySkin", "fuzzySkinThickness",
         "fuzzySkinPointDist", "scarfJoint", "scarfJointLength", "gapFill", "variableWidthWalls",
-        "supportInterfaceLayers", "supportInterfaceDensity",
+        "supportInterfaceLayers", "supportInterfaceDensity", "arachneWalls", "arachneMinWidth", "arachneMaxWidth",
+        "outerWallWidth", "flowOuterWall", "flowInnerWall", "flowInfill", "flowSolidInfill", "flowSupport",
+        "flowSkirt", "pressureAdvance", "inputShapingEnabled", "inputShapingType", "inputShapingFreqX",
+        "inputShapingFreqY", "extruderCount", "primeTowerEnabled", "primeTowerSize", "supportFanAngle",
+        "supportGussetAngle",
     };
     return keys;
 }
@@ -65,14 +70,16 @@ const SettingDef* find(const std::string& key) {
 
 Settings::Settings() {
     for (const auto& d : SettingsTable::Defs) values[d.key] = d.def;
+    extruders.assign(16, Extruder());
 }
 
-Settings::Settings(const Settings& o) : values(o.values), zContourProfile(o.zContourProfile) {}
+Settings::Settings(const Settings& o) : values(o.values), zContourProfile(o.zContourProfile), extruders(o.extruders) {}
 
 Settings& Settings::operator=(const Settings& o) {
     if (this != &o) {
         values = o.values;
         zContourProfile = o.zContourProfile;
+        extruders = o.extruders;
     }
     return *this;
 }

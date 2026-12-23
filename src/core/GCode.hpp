@@ -41,6 +41,8 @@ struct PrinterProfile {
     void applyTo(Settings& s) const;
     bool save(const std::string& path) const;
     static bool load(const std::string& path, PrinterProfile& out);
+    // Imports an OrcaSlicer / Bambu Studio JSON profile or a PrusaSlicer / Orca INI config.
+    static bool importExternal(const std::string& path, PrinterProfile& out, std::string* format = nullptr);
 };
 
 namespace ProfileStore {

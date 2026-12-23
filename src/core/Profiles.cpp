@@ -13,7 +13,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace ss {
 
@@ -88,6 +91,73 @@ std::string lowerAscii(std::string s) {
     return s;
 }
 
+const json* findKeyRecursive(const json& j, const std::string& key) {
+    if (!j.is_object()) return nullptr;
+    auto it = j.find(key);
+    if (it != j.end()) return &(*it);
+    for (auto c = j.begin(); c != j.end(); ++c) {
+        if (c.value().is_object()) {
+            if (const json* r = findKeyRecursive(c.value(), key)) return r;
+        }
+    }
+    return nullptr;
+}
+
+double jsonNum(const json& v, double def) {
+    if (v.is_number()) return v.get<double>();
+    if (v.is_boolean()) return v.get<bool>() ? 1.0 : 0.0;
+    if (v.is_string()) {
+        try {
+            size_t pos = 0;
+            double d = std::stod(v.get<std::string>(), &pos);
+            if (pos > 0) return d;
+        } catch (...) {
+        }
+        return def;
+    }
+    if (v.is_array() && !v.empty()) return jsonNum(v[0], def);
+    return def;
+}
+
+std::string jsonStr(const json& v, const std::string& def) {
+    if (v.is_string()) return v.get<std::string>();
+    if (v.is_number()) return std::to_string(v.get<double>());
+    if (v.is_array() && !v.empty()) return jsonStr(v[0], def);
+    return def;
+}
+
+// Parses bed shapes such as "0x0,256x256", "0x0,200x0,200x200,0x200" or ["0x0","256x256"].
+bool parseBedShape(const std::string& text, double& bedX, double& bedY) {
+    std::string s = text;
+    for (char& c : s) {
+        if (c == 'x' || c == 'X' || c == ',' || c == '[' || c == ']' || c == '"') c = ' ';
+    }
+    std::istringstream is(s);
+    std::vector<double> nums;
+    double v;
+    while (is >> v) nums.push_back(v);
+    if (nums.size() < 2) return false;
+    double mx = 0, my = 0;
+    for (size_t i = 0; i + 1 < nums.size(); i += 2) {
+        mx = std::max(mx, nums[i]);
+        my = std::max(my, nums[i + 1]);
+    }
+    if (mx <= 1.0 || my <= 1.0) return false;
+    bedX = mx;
+    bedY = my;
+    return true;
+}
+
+int flavorFromName(const std::string& raw) {
+    std::string f = lowerAscii(raw);
+    if (f.find("marlin") != std::string::npos) return 1;
+    if (f.find("klipper") != std::string::npos) return 2;
+    if (f.find("smoothie") != std::string::npos) return 3;
+    if (f.find("repetier") != std::string::npos) return 4;
+    if (f.find("octoprint") != std::string::npos) return 5;
+    return 0;
+}
+
 } // namespace
 
 PrinterProfile PrinterProfile::fromSettings(const Settings& s, const std::string& name, const std::string& printer, const std::string& filament) {
@@ -145,6 +215,149 @@ bool PrinterProfile::load(const std::string& path, PrinterProfile& out) {
         json j;
         f >> j;
         return profileFromJson(j, out);
+    } catch (...) {
+        return false;
+    }
+}
+
+bool PrinterProfile::importExternal(const std::string& path, PrinterProfile& out, std::string* format) {
+    try {
+        std::ifstream f(path);
+        if (!f) return false;
+        std::stringstream ss;
+        ss << f.rdbuf();
+        std::string text = ss.str();
+        size_t first = text.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return false;
+        PrinterProfile p;
+        std::filesystem::path fp(path);
+        p.name = fp.stem().string();
+        p.printer = p.name;
+        bool recognized = false;
+
+        if (text[first] == '{') {
+            // OrcaSlicer / Bambu Studio JSON printer or process profile.
+            json j = json::parse(text);
+            if (!j.is_object()) return false;
+            if (format) *format = "OrcaSlicer/Bambu JSON";
+            auto S = [&](const char* key, const std::string& def) {
+                const json* v = findKeyRecursive(j, key);
+                return v ? jsonStr(*v, def) : def;
+            };
+            auto D = [&](const char* key, double def, bool* found = nullptr) {
+                const json* v = findKeyRecursive(j, key);
+                if (found) *found = v != nullptr;
+                return v ? jsonNum(*v, def) : def;
+            };
+            std::string nm = S("printer_settings_id", "");
+            if (nm.empty()) nm = S("printer_model", "");
+            if (nm.empty()) nm = S("name", p.name);
+            p.name = nm;
+            std::string pm = S("printer_model", "");
+            p.printer = pm.empty() ? nm : pm;
+            bool found = false;
+            double val = 0;
+            for (const char* key : {"printable_area", "bed_shape", "printable_area_fallback"}) {
+                const json* v = findKeyRecursive(j, key);
+                if (!v) continue;
+                std::string shape;
+                if (v->is_array()) {
+                    for (const auto& e : *v) shape += jsonStr(e, "") + ",";
+                } else {
+                    shape = jsonStr(*v, "");
+                }
+                if (parseBedShape(shape, p.bedX, p.bedY)) { recognized = true; break; }
+            }
+            if (D("printable_height", 0, &found) > 0 && found) { p.bedZ = D("printable_height", p.bedZ); recognized = true; }
+            if (D("max_print_height", 0, &found) > 0 && found) { p.bedZ = D("max_print_height", p.bedZ); recognized = true; }
+            val = D("nozzle_diameter", 0, &found);
+            if (found && val > 0) { p.nozzle = val; recognized = true; }
+            val = D("filament_diameter", 0, &found);
+            if (found && val > 0) { p.filamentDiameter = val; recognized = true; }
+            val = D("filament_density", 0, &found);
+            if (found && val > 0) { p.filamentDensity = val; recognized = true; }
+            std::string ft = S("filament_type", "");
+            if (!ft.empty()) { p.filamentName = ft; recognized = true; }
+            val = D("nozzle_temperature_initial_layer", 0, &found);
+            if (!found) val = D("first_layer_temperature", 0, &found);
+            if (found && val > 0) { p.nozzleTempFirstLayer = val; recognized = true; }
+            val = D("nozzle_temperature", 0, &found);
+            if (found && val > 0) p.nozzleTemp = val; else if (p.nozzleTempFirstLayer > 0) p.nozzleTemp = p.nozzleTempFirstLayer;
+            val = D("hot_plate_temp_initial_layer", 0, &found);
+            if (!found) val = D("first_layer_bed_temperature", 0, &found);
+            if (!found) val = D("bed_temperature_initial_layer", 0, &found);
+            if (found) { p.bedTempFirstLayer = val; recognized = true; }
+            val = D("hot_plate_temp", 0, &found);
+            if (!found) val = D("bed_temperature", 0, &found);
+            if (found) p.bedTemp = val; else if (p.bedTempFirstLayer >= 0) p.bedTemp = p.bedTempFirstLayer;
+            std::string gf = S("gcode_flavor", "");
+            if (!gf.empty()) { p.flavor = flavorFromName(gf); recognized = true; }
+        } else {
+            // PrusaSlicer / OrcaSlicer / SuperSlicer INI config.
+            if (format) *format = "PrusaSlicer/Orca INI";
+            std::map<std::string, std::string> kv;
+            std::istringstream is(text);
+            std::string line;
+            while (std::getline(is, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                size_t a = line.find_first_not_of(" \t");
+                if (a == std::string::npos) continue;
+                if (line[a] == '#' || line[a] == ';' || line[a] == '[') continue;
+                size_t eq = line.find('=', a);
+                if (eq == std::string::npos) continue;
+                kv[trimSpace(line.substr(a, eq - a))] = trimSpace(line.substr(eq + 1));
+            }
+            auto str = [&](const char* key, const std::string& def) {
+                auto it = kv.find(key);
+                return it != kv.end() ? it->second : def;
+            };
+            auto num = [&](const char* key, double def, bool* found = nullptr) {
+                auto it = kv.find(key);
+                if (found) *found = it != kv.end();
+                if (it == kv.end()) return def;
+                try {
+                    return std::stod(it->second);
+                } catch (...) {
+                    return def;
+                }
+            };
+            std::string pm = str("printer_model", str("printer_settings_id", ""));
+            if (!pm.empty()) { p.printer = pm; p.name = pm; recognized = true; }
+            std::string nm = str("printer_settings_id", "");
+            if (!nm.empty()) { p.name = nm; recognized = true; }
+            if (parseBedShape(str("bed_shape", str("printable_area", "")), p.bedX, p.bedY)) recognized = true;
+            bool found = false;
+            double val = num("max_print_height", 0, &found);
+            if (!found) val = num("printable_height", 0, &found);
+            if (found && val > 0) { p.bedZ = val; recognized = true; }
+            val = num("nozzle_diameter", 0, &found);
+            if (found && val > 0) { p.nozzle = val; recognized = true; }
+            val = num("filament_diameter", 0, &found);
+            if (found && val > 0) { p.filamentDiameter = val; recognized = true; }
+            val = num("filament_density", 0, &found);
+            if (found && val > 0) { p.filamentDensity = val; recognized = true; }
+            std::string ft = str("filament_type", "");
+            if (!ft.empty()) { p.filamentName = ft; recognized = true; }
+            val = num("first_layer_temperature", 0, &found);
+            if (found && val > 0) { p.nozzleTempFirstLayer = val; recognized = true; }
+            val = num("temperature", 0, &found);
+            if (found && val > 0) p.nozzleTemp = val; else if (p.nozzleTempFirstLayer > 0) p.nozzleTemp = p.nozzleTempFirstLayer;
+            val = num("first_layer_bed_temperature", 0, &found);
+            if (!found) val = num("bed_temperature_initial_layer", 0, &found);
+            if (found) { p.bedTempFirstLayer = val; recognized = true; }
+            val = num("bed_temperature", 0, &found);
+            if (found) p.bedTemp = val; else if (p.bedTempFirstLayer >= 0) p.bedTemp = p.bedTempFirstLayer;
+            std::string gf = str("gcode_flavor", "");
+            if (!gf.empty()) { p.flavor = flavorFromName(gf); recognized = true; }
+        }
+        if (!recognized) return false;
+        p.flavor = std::clamp(p.flavor, 0, (int)GCodeWriter::FlavorNames.size() - 1);
+        p.bedX = std::max(20.0, p.bedX);
+        p.bedY = std::max(20.0, p.bedY);
+        p.bedZ = std::max(10.0, p.bedZ);
+        p.nozzle = Math::clamp(p.nozzle, 0.1, 2.0);
+        out = p;
+        return true;
     } catch (...) {
         return false;
     }

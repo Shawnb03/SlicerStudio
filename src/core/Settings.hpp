@@ -11,6 +11,17 @@
 
 namespace ss {
 
+// One extruder / tool (up to 16 tools on a multi-extruder printer).
+struct Extruder {
+    std::string material = "PLA";
+    std::string color = "#7aaae6";
+    double nozzle = 0.4;
+    double filamentDiameter = 1.75;
+    double filamentDensity = 1.24;
+    double nozzleTemp = 210;
+    double nozzleTempFirstLayer = 210;
+};
+
 // Printed toolpath feature types. Order is stable (used for colours and G-code TYPE tags).
 enum class Feature {
     Travel = 0,
@@ -25,6 +36,7 @@ enum class Feature {
     SupportInterface,
     GapFill,
     Ironing,
+    PrimeTower,
     Count
 };
 constexpr int FEATURE_COUNT = (int)Feature::Count;
@@ -69,6 +81,8 @@ public:
     std::map<std::string, double> values;
     // Manual profile for Z-axis contouring: (Z in mm, layer height in mm), sorted by Z.
     std::vector<Vec2> zContourProfile;
+    // Per-tool settings (tool 0 = main filament; tools 1..15 are extra extruders).
+    std::vector<Extruder> extruders;
 
     Settings();
     Settings(const Settings& o);
@@ -151,6 +165,26 @@ public:
     Ref retractSpeed{this, "retractSpeed"};
     Ref retractMinTravel{this, "retractMinTravel"};
     Ref extrusionMultiplier{this, "extrusionMultiplier"};
+    Ref arachneWalls{this, "arachneWalls"};
+    Ref arachneMinWidth{this, "arachneMinWidth"};
+    Ref arachneMaxWidth{this, "arachneMaxWidth"};
+    Ref extruderCount{this, "extruderCount"};
+    Ref primeTowerEnabled{this, "primeTowerEnabled"};
+    Ref primeTowerSize{this, "primeTowerSize"};
+    Ref pressureAdvance{this, "pressureAdvance"};
+    Ref inputShapingEnabled{this, "inputShapingEnabled"};
+    Ref inputShapingType{this, "inputShapingType"};
+    Ref inputShapingFreqX{this, "inputShapingFreqX"};
+    Ref inputShapingFreqY{this, "inputShapingFreqY"};
+    Ref flowOuterWall{this, "flowOuterWall"};
+    Ref flowInnerWall{this, "flowInnerWall"};
+    Ref flowInfill{this, "flowInfill"};
+    Ref flowSolidInfill{this, "flowSolidInfill"};
+    Ref flowSupport{this, "flowSupport"};
+    Ref flowSkirt{this, "flowSkirt"};
+    Ref outerWallWidth{this, "outerWallWidth"};
+    Ref supportFanAngle{this, "supportFanAngle"};
+    Ref supportGussetAngle{this, "supportGussetAngle"};
 };
 
 // Set of setting keys that differ from a base profile.

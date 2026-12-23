@@ -509,6 +509,7 @@ QColor Viewport::featureColor(ss::Feature f) {
         case ss::Feature::SupportInterface: return QColor(185, 160, 255);
         case ss::Feature::GapFill: return QColor(90, 220, 160);
         case ss::Feature::Ironing: return QColor(120, 190, 235);
+        case ss::Feature::PrimeTower: return QColor(200, 120, 255);
         default: return QColor(230, 230, 230);
     }
 }
@@ -545,10 +546,18 @@ void Viewport::setSelected(int index) {
 void Viewport::setTool(ViewTool t) {
     tool_ = t;
     if (t == ViewTool::Move) setCursor(Qt::PointingHandCursor);
-    else if (t == ViewTool::Measure || t == ViewTool::PaintSupport || t == ViewTool::PaintSeam) setCursor(Qt::CrossCursor);
+    else if (t == ViewTool::Measure || t == ViewTool::PaintSupport || t == ViewTool::PaintSeam ||
+             t == ViewTool::PaintMaterial) setCursor(Qt::CrossCursor);
     else setCursor(Qt::ArrowCursor);
     if (glView_) glView_->setCursor(cursor());
     redraw();
+}
+
+void Viewport::setToolhead(bool visible, const ss::Vec3& pos) {
+    if (toolheadVisible_ == visible && (!visible || (toolheadPos_ - pos).lengthSq() < 1e-12)) return;
+    toolheadVisible_ = visible;
+    toolheadPos_ = pos;
+    markDirty();
 }
 
 void Viewport::setOverhangHeat(bool on, double thresholdAngleDeg) {
@@ -930,6 +939,20 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
         if (!bTravel.v.empty()) out.push_back(std::move(bTravel));
         if (!bEmph.v.empty()) out.push_back(std::move(bEmph));
     }
+
+    // 5. Machine simulation toolhead marker.
+    if (mode_ == ViewMode::Preview && toolheadVisible_) {
+        VtxBatch th;
+        th.mode = GL_LINES;
+        th.width = 2.0f;
+        th.depthTest = false;
+        const ss::Vec3 p = toolheadPos_;
+        pushSeg(th, p + ss::Vec3(-1.8, 0, 0), p + ss::Vec3(1.8, 0, 0), 255, 255, 255);
+        pushSeg(th, p + ss::Vec3(0, -1.8, 0), p + ss::Vec3(0, 1.8, 0), 255, 255, 255);
+        pushSeg(th, p + ss::Vec3(0, 0, -1.8), p + ss::Vec3(0, 0, 1.8), 255, 255, 255);
+        pushSeg(th, p, p + ss::Vec3(0, 0, 6), 255, 90, 90);
+        if (!th.v.empty()) out.push_back(std::move(th));
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1297,6 +1320,20 @@ void Viewport::paintAt(const QPointF& pos) {
         for (const ss::Vec2& q : o.seamPaints)
             if ((q - p2).length() < 0.5) return;
         o.seamPaints.push_back(p2);
+    } else if (tool_ == ViewTool::PaintMaterial) {
+        if (!materialStroke_) {
+            ss::MaterialPaint stroke;
+            stroke.tool = materialTool;
+            stroke.radius = paintRadius;
+            o.materialPaints.push_back(stroke);
+            materialStroke_ = &o.materialPaints.back();
+        }
+        if (materialStroke_->points.empty() ||
+            (materialStroke_->points.back() - p2).length() >= std::max(0.3, paintRadius * 0.35)) {
+            materialStroke_->points.push_back(p2);
+        } else {
+            return;
+        }
     } else {
         if (!paintStroke_) {
             ss::SupportPaint stroke;
@@ -1331,11 +1368,12 @@ void Viewport::mousePressEvent(QMouseEvent* e) {
     if (middle || (left && shift)) {
         dragPan_ = true;
     } else if (left) {
-        if ((tool_ == ViewTool::PaintSupport || tool_ == ViewTool::PaintSeam) &&
-            mode_ == ViewMode::Prepare && objects_) {
+        if ((tool_ == ViewTool::PaintSupport || tool_ == ViewTool::PaintSeam ||
+             tool_ == ViewTool::PaintMaterial) && mode_ == ViewMode::Prepare && objects_) {
             // Start a paint stroke. One press = one undo step.
             painting_ = true;
             paintStroke_ = nullptr;
+            materialStroke_ = nullptr;
             if (paintStrokeStarting) paintStrokeStarting();
             paintAt(pos);
             e->accept();
@@ -1433,6 +1471,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     if (painting_) {
         painting_ = false;
         paintStroke_ = nullptr;
+        materialStroke_ = nullptr;
         pressed_ = false;
         dragging_ = false;
         if (paintChanged) paintChanged();
