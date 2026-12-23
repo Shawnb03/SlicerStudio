@@ -1,0 +1,102 @@
+name: Apply preview line thickness setting
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix
+        shell: bash
+        run: |
+          cat > /tmp/setting.patch <<'PATCH'
+          diff --git a/src/app/MainWindow.cpp b/src/app/MainWindow.cpp
+          index 3b62571..6e884c7 100644
+          --- a/src/app/MainWindow.cpp
+          +++ b/src/app/MainWindow.cpp
+          @@ -747,6 +747,19 @@ QWidget* MainWindow::buildPreviewPanel() {
+                   viewport_->setShowModelInPreview(on);
+               });
+               row1->addWidget(showModelCheck_);
+          +    row1->addWidget(new QLabel(QStringLiteral("Line thickness:")));
+          +    QDoubleSpinBox* lineThicknessSpin = new QDoubleSpinBox(panel);
+          +    lineThicknessSpin->setRange(0.5, 4.0);
+          +    lineThicknessSpin->setSingleStep(0.1);
+          +    lineThicknessSpin->setDecimals(1);
+          +    lineThicknessSpin->setValue(1.0);
+          +    lineThicknessSpin->setSuffix(QStringLiteral("x"));
+          +    lineThicknessSpin->setFixedWidth(66);
+          +    lineThicknessSpin->setToolTip(QStringLiteral("Thickness of the preview layer lines. Higher values make each layer easier to see."));
+          +    connect(lineThicknessSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+          +        viewport_->setLayerLineScale(v);
+          +    });
+          +    row1->addWidget(lineThicknessSpin);
+               QPushButton* layerHeightBtn = new QPushButton(QStringLiteral("Layer height..."));
+               layerHeightBtn->setToolTip(QStringLiteral("Change the layer height of the current preview layer. Slice again to apply."));
+               connect(layerHeightBtn, &QPushButton::clicked, this, [this]() { onEditLayerHeight(); });
+          diff --git a/src/app/ViewportGL.cpp b/src/app/ViewportGL.cpp
+          index bf43d82..bba4393 100644
+          --- a/src/app/ViewportGL.cpp
+          +++ b/src/app/ViewportGL.cpp
+          @@ -599,6 +599,13 @@ void Viewport::setShowModelInPreview(bool v) {
+               markDirty();
+           }
+           
+          +void Viewport::setLayerLineScale(double scale) {
+          +    double s = ss::Math::clamp(scale, 0.4, 5.0);
+          +    if (std::abs(layerLineScale_ - s) < 1e-9) return;
+          +    layerLineScale_ = s;
+          +    markDirty();
+          +}
+          +
+           void Viewport::setFeatureVisible(ss::Feature f, bool v) {
+               int i = (int)f;
+               if (i < 0 || i >= ss::FEATURE_COUNT) return;
+          @@ -876,9 +883,10 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
+                   int lower = currentLayer_ >= 0 ? std::min(currentLayer_, (int)preview_->layers.size()) : 0;
+           
+                   VtxBatch bSolid, bTravel, bEmph;
+          -        bSolid.mode = GL_LINES; bSolid.width = 2.4f; bSolid.depthTest = false;
+          -        bTravel.mode = GL_LINES; bTravel.width = 1.4f; bTravel.depthTest = false;
+          -        bEmph.mode = GL_LINES; bEmph.width = 3.2f; bEmph.depthTest = false;
+          +        const float ls = (float)layerLineScale_;
+          +        bSolid.mode = GL_LINES; bSolid.width = 2.4f * ls; bSolid.depthTest = false;
+          +        bTravel.mode = GL_LINES; bTravel.width = 1.4f * ls; bTravel.depthTest = false;
+          +        bEmph.mode = GL_LINES; bEmph.width = 3.2f * ls; bEmph.depthTest = false;
+           
+                   auto colorOf = [](ss::Feature f, int& r, int& g, int& b) {
+                       QColor c = Viewport::featureColor(f);
+          diff --git a/src/app/ViewportGL.hpp b/src/app/ViewportGL.hpp
+          index 055e9d1..6aed0a0 100644
+          --- a/src/app/ViewportGL.hpp
+          +++ b/src/app/ViewportGL.hpp
+          @@ -60,6 +60,8 @@ public:
+               void clearPreview();
+               void setCurrentLayer(int layer, int moveLimit = -1);
+               void setShowModelInPreview(bool v);
+          +    // Scales the preview toolpath line thickness (1.0 = default).
+          +    void setLayerLineScale(double scale);
+               void setFeatureVisible(ss::Feature f, bool v);
+               // Machine simulation: shows a toolhead marker at the given tool position.
+               void setToolhead(bool visible, const ss::Vec3& pos);
+          @@ -132,6 +134,7 @@ private:
+               int currentLayer_ = -1;
+               int moveLimit_ = -1;
+               bool showModelInPreview_ = false;
+          +    double layerLineScale_ = 1.0;
+               bool featureVisible_[ss::FEATURE_COUNT];
+               int lastLayerCount_ = -1;
+               int lastMoveCount_ = -1;
+          PATCH
+          echo "e43dc5cf0f33ca2edde25fa4787f3f1d26e9b3c2f9ca3cc51198032dd82e0971  /tmp/setting.patch" | sha256sum -c -
+          git apply /tmp/setting.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add -A
+          git commit -m "Add preview layer line thickness setting"
+          git push origin HEAD:main
