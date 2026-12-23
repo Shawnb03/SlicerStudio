@@ -33,7 +33,7 @@ jobs:
           1AD7UtCAYOnzvT01ude0Fih9V2TE7Ibiu4EI4YvY0QQVjB5rwrBdaDQViAIbGk1u4IHxW8IFZIJoHYYfrj2ssBIC39g0MyL9qD8N
           BrhE+D1xNPPq9a1iblp1o8uwFIOcbEgGAwRckGqeht5/gYK+oajeUnsi+nbqGYkjlwg59eVyLQw4wfd1ybS49kYLO1696oXTJYnT
           0vweU8XNrN39noiwbkBlzPJ0dA1lOBgECrrPn+EMV13876DGO/8kO8eVfwF9LNf1FgoAAA==
-PATCH
+          PATCH
           base64 -d /tmp/patch.b64 | gunzip > /tmp/raw.patch
           echo "fcb16a6b1cb33dc4b32f135dfb346dadc0ad7cfa5b61f5cebcee6db712e021aa  /tmp/raw.patch" | sha256sum -c -
           git apply --verbose /tmp/raw.patch
