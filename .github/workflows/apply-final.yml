@@ -1,0 +1,73 @@
+name: Apply thick preview lines final
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess
+          p = pathlib.Path('src/app/ViewportGL.cpp')
+          s = p.read_text()
+          old = '''        VtxBatch bSolid, bTravel, bEmph;
+                  const float ls = (float)layerLineScale_;
+                  bSolid.mode = GL_LINES; bSolid.width = 2.4f * ls; bSolid.depthTest = false;
+                  bTravel.mode = GL_LINES; bTravel.width = 1.4f * ls; bTravel.depthTest = false;
+                  bEmph.mode = GL_LINES; bEmph.width = 3.2f * ls; bEmph.depthTest = false;
+          '''
+          new = '''        VtxBatch bSolid, bTravel, bEmph;
+                  const float ls = (float)layerLineScale_;
+                  const float solidPx = 2.4f * ls;
+                  const float travelPx = 1.4f * ls;
+                  const float emphPx = 3.2f * ls;
+                  // Thick lines are drawn as triangles, so the thickness works on every GPU.
+                  bSolid.mode = GL_TRIANGLES; bSolid.width = 1.0f; bSolid.depthTest = false;
+                  bTravel.mode = GL_TRIANGLES; bTravel.width = 1.0f; bTravel.depthTest = false;
+                  bEmph.mode = GL_TRIANGLES; bEmph.width = 1.0f; bEmph.depthTest = false;
+                  auto pushThick = [&](VtxBatch& batch, const ss::Vec3& a, const ss::Vec3& b, float px, int r, int g, int bl) {
+                      ss::Vec3 d = b - a;
+                      double len = d.length();
+                      if (len < 1e-9) return;
+                      d = d / len;
+                      ss::Vec3 side = d.cross(fwd_);
+                      if (side.lengthSq() < 1e-12) side = right_;
+                      ss::Vec3 s = side.normalized();
+                      const double da = std::max(0.05, (a - eye_).dot(fwd_));
+                      const double db = std::max(0.05, (b - eye_).dot(fwd_));
+                      const double ha = (px * 0.5) * worldPerPx * (da / std::max(1e-6, distance_));
+                      const double hb = (px * 0.5) * worldPerPx * (db / std::max(1e-6, distance_));
+                      ss::Vec3 a1 = a + s * ha, a2 = a - s * ha;
+                      ss::Vec3 b1 = b + s * hb, b2 = b - s * hb;
+                      pushTri(batch, a1, b1, b2, r, g, bl);
+                      pushTri(batch, a1, b2, a2, r, g, bl);
+                  };
+          '''
+          assert old in s, 'main block not found'
+          s = s.replace(old, new, 1)
+          reps = [
+              ('auto addSeg = [&](VtxBatch& batch, const ss::ToolMove& mv) {', 'auto addSeg = [&](VtxBatch& batch, const ss::ToolMove& mv, float px) {'),
+              ('pushSeg(batch, mv.from, mv.to, r, g, b);', 'pushThick(batch, mv.from, mv.to, px, r, g, b);'),
+              ('addSeg(bSolid, mv);', 'addSeg(bSolid, mv, solidPx);'),
+              ('pushSeg(bTravel, mv.from + dir * t, mv.from + dir * te, r, g, b);', 'pushThick(bTravel, mv.from + dir * t, mv.from + dir * te, travelPx, r, g, b);'),
+              ('addSeg(bEmph, mv);', 'addSeg(bEmph, mv, emphPx);'),
+          ]
+          for a, b in reps:
+              assert a in s, a
+              s = s.replace(a, b, 1)
+          p.write_text(s)
+          subprocess.run(['git', 'rm', '-q', '--ignore-unmatch', '.github/workflows/apply-tris.yml', '.github/workflows/apply-tris2.yml', '.github/workflows/apply-tris3.yml', '.github/workflows/apply-final.yml'], check=True)
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add -A
+          git commit -m "Draw preview layer lines as thick triangles for all GPUs"
+          git push origin HEAD:main
