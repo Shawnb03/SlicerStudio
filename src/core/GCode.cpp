@@ -155,6 +155,8 @@ std::string writeGcode(const SliceResult& result, const Settings& s, const std::
     // Initial tool selection (single extruder, tool 0). Runs once after the start script.
     emitScript(scripts.toolChange);
 
+    // The slicer uses the bed centre as X0 Y0. Printers expect X0 Y0 at the front-left corner.
+    double offsetX = (double)s.bedSizeX * 0.5, offsetY = (double)s.bedSizeY * 0.5;
     double curZ = 0.0;
     int lastLayer = -1;
     int lastFeature = -1;
@@ -231,10 +233,10 @@ std::string writeGcode(const SliceResult& result, const Settings& s, const std::
                 curZ = m.to.z;
             }
             if (m.extrusion > 0.0) {
-                line("G1 X" + fmt("%.3f", m.to.x) + " Y" + fmt("%.3f", m.to.y) + " E" + fmt("%.5f", m.extrusion) +
+                line("G1 X" + fmt("%.3f", m.to.x + offsetX) + " Y" + fmt("%.3f", m.to.y + offsetY) + " E" + fmt("%.5f", m.extrusion) +
                      " F" + fmt("%.0f", m.speed * 60.0));
             } else {
-                line("G1 X" + fmt("%.3f", m.to.x) + " Y" + fmt("%.3f", m.to.y) + " F" + fmt("%.0f", m.speed * 60.0));
+                line("G1 X" + fmt("%.3f", m.to.x + offsetX) + " Y" + fmt("%.3f", m.to.y + offsetY) + " F" + fmt("%.0f", m.speed * 60.0));
             }
         } else if (std::abs(m.extrusion) > 1e-9) {
             line("G1 E" + fmt("%.5f", m.extrusion) + " F" + fmt("%.0f", m.speed * 60.0));

@@ -753,10 +753,11 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
         axes.mode = GL_LINES;
         axes.width = 2.0f;
         axes.depthTest = false;
-        ss::Vec3 o(0, 0, 0);
-        pushSeg(axes, o, ss::Vec3(30, 0, 0), 255, 90, 90);
-        pushSeg(axes, o, ss::Vec3(0, 30, 0), 90, 220, 120);
-        pushSeg(axes, o, ss::Vec3(0, 0, 30), 90, 150, 255);
+        // Printer origin: X0 Y0 at the bottom-left (front-left) corner of the bed.
+        ss::Vec3 o(-hx, -hy, 0);
+        pushSeg(axes, o, ss::Vec3(o.x + 30, o.y, 0), 255, 90, 90);
+        pushSeg(axes, o, ss::Vec3(o.x, o.y + 30, 0), 90, 220, 120);
+        pushSeg(axes, o, ss::Vec3(o.x, o.y, 30), 90, 150, 255);
         out.push_back(std::move(axes));
     }
 
@@ -1016,12 +1017,13 @@ void Viewport::paintOverlay(QPainter& p, int w, int h) const {
     viewW_ = w;
     viewH_ = h;
 
-    // Axis letters at the bed centre (X red, Y green, Z blue).
+    // Axis letters at the bed bottom-left corner (printer X0 Y0), X red, Y green, Z blue.
+    const double hx = bed_.x * 0.5, hy = bed_.y * 0.5;
     struct Axis { ss::Vec3 v; QColor c; QString name; };
     const Axis axes[3] = {
-        { ss::Vec3(30, 0, 0), QColor(255, 90, 90), QStringLiteral("X") },
-        { ss::Vec3(0, 30, 0), QColor(90, 220, 120), QStringLiteral("Y") },
-        { ss::Vec3(0, 0, 30), QColor(90, 150, 255), QStringLiteral("Z") }
+        { ss::Vec3(-hx + 30, -hy, 0), QColor(255, 90, 90), QStringLiteral("X") },
+        { ss::Vec3(-hx, -hy + 30, 0), QColor(90, 220, 120), QStringLiteral("Y") },
+        { ss::Vec3(-hx, -hy, 30), QColor(90, 150, 255), QStringLiteral("Z") }
     };
     QFont f = p.font();
     f.setPixelSize(12);
@@ -1417,9 +1419,10 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
             if (tt > 0) {
                 ss::Vec3 hp = origin + dir * tt;
                 if (cursorPosition) {
+                    // Report printer coordinates: X0 Y0 at the bed bottom-left corner.
                     cursorPosition(QStringLiteral("X %1  Y %2 mm")
-                        .arg(hp.x, 0, 'f', 1)
-                        .arg(hp.y, 0, 'f', 1));
+                        .arg(hp.x + bed_.x * 0.5, 0, 'f', 1)
+                        .arg(hp.y + bed_.y * 0.5, 0, 'f', 1));
                 }
             }
         }

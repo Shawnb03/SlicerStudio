@@ -49,6 +49,34 @@ static bool hasFeature(const SliceResult& r, Feature f) {
     return std::find(r.featureOrder.begin(), r.featureOrder.end(), f) != r.featureOrder.end();
 }
 
+// Min/max X and Y of all G1 moves in a G-code string.
+struct GcodeXY {
+    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+};
+
+static GcodeXY gcodeXY(const std::string& g) {
+    GcodeXY b;
+    size_t pos = 0;
+    while (true) {
+        size_t nl = g.find('\n', pos);
+        std::string row = nl == std::string::npos ? g.substr(pos) : g.substr(pos, nl - pos);
+        if (row.rfind("G1 ", 0) == 0) {
+            size_t px = row.find(" X"), py = row.find(" Y");
+            if (px != std::string::npos) {
+                double x = std::atof(row.c_str() + px + 2);
+                b.minX = std::min(b.minX, x); b.maxX = std::max(b.maxX, x);
+            }
+            if (py != std::string::npos) {
+                double y = std::atof(row.c_str() + py + 2);
+                b.minY = std::min(b.minY, y); b.maxY = std::max(b.maxY, y);
+            }
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return b;
+}
+
 // ---------------------------------------------------------------------------------------
 // Test meshes
 // ---------------------------------------------------------------------------------------
@@ -315,6 +343,29 @@ static void testSliceCube() {
     check(g.find("M190 S60 ; wait for bed") != std::string::npos, "Duet start waits for the bed");
     check(g.find("M116 ; wait for tool 0 temperature") != std::string::npos, "Duet start waits for tool 0 temperature with M116");
     check(g.find("T0 ; select tool 0") < g.find(";LAYER:0"), "Duet start heating block comes before layer 0");
+    // The bed centre is the slicer origin; G-code must use printer coordinates (X0 Y0 at the bed corner).
+    {
+        GcodeXY b = gcodeXY(g);
+        check(b.minX >= 0.0 && b.maxX <= 370.0 && b.minY >= 0.0 && b.maxY <= 250.0,
+              "G-code X/Y are in printer coordinates (inside the bed)");
+        check(b.minX > 100.0 && b.minY > 50.0 && b.maxX < 270.0 && b.maxY < 200.0,
+              "centred cube prints near the bed centre, not at X0 Y0");
+    }
+    // Printer X0 Y0 is the bed bottom-left corner. A model placed there in slicer
+    // coordinates (bed centre = 0,0) must print at low printer X and Y, inside the bed.
+    {
+        Settings cs;
+        cs.skirtLoops = 0;
+        cs.brimWidth = 0;
+        Mesh corner = makeBox(20, 20, 2, -175.0, -115.0);
+        SliceResult cr = Slicer::sliceMesh(corner, cs);
+        GcodeXY b = gcodeXY(GCodeWriter::writeGcode(cr, cs, "corner.stl"));
+        check(cr.ok, "corner cube slices");
+        check(b.minX >= 0.0 && b.minX < 1.0 && b.minY >= 0.0 && b.minY < 1.0,
+              "model at the bed bottom-left corner prints at printer X0 Y0");
+        check(b.maxX > 19.0 && b.maxX <= 20.1 && b.maxY > 19.0 && b.maxY <= 20.1,
+              "model at the bed bottom-left corner stays near X20 Y20");
+    }
     // Non-Duet flavours keep the M104/M109 start commands.
     s.gcodeFlavor = 1;
     std::string gm = GCodeWriter::writeGcode(r, s, "cube.stl");

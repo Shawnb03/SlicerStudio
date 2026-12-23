@@ -816,8 +816,12 @@ void MainWindow::updateTransformPanel() {
     bool has = selected_ >= 0 && selected_ < (int)session_.objects.size();
     if (has) {
         const ss::SceneObject& o = session_.objects[selected_];
+        const ss::Settings& bs = session_.activeProcessObj().settings;
+        // Position is shown in printer coordinates (X0 Y0 at the bed bottom-left corner).
+        pos_[0]->setValue(o.position.x + bs.bedSizeX * 0.5);
+        pos_[1]->setValue(o.position.y + bs.bedSizeY * 0.5);
+        pos_[2]->setValue(o.position.z);
         for (int k = 0; k < 3; ++k) {
-            pos_[k]->setValue(o.position[k]);
             rot_[k]->setValue(o.rotation[k]);
             scale_[k]->setValue(o.scale[k] * 100.0);
             pos_[k]->setEnabled(true);
@@ -856,6 +860,8 @@ void MainWindow::updateModelInfo() {
 void MainWindow::applyBedFromActiveProcess() {
     const ss::Settings& s = session_.activeProcessObj().settings;
     viewport_->setBed(ss::Vec3(s.bedSizeX, s.bedSizeY, s.bedSizeZ));
+    // Position fields use the bed offset, so refresh them when the bed changes.
+    updateTransformPanel();
 }
 
 void MainWindow::syncViewportFeatures() {
@@ -988,7 +994,9 @@ void MainWindow::onTransformEdited() {
     if (updatingPanel_ || selected_ < 0 || selected_ >= (int)session_.objects.size()) return;
     pushUndo();
     ss::SceneObject& o = session_.objects[selected_];
-    o.position = ss::Vec3(pos_[0]->value(), pos_[1]->value(), pos_[2]->value());
+    const ss::Settings& bs = session_.activeProcessObj().settings;
+    o.position = ss::Vec3(pos_[0]->value() - bs.bedSizeX * 0.5, pos_[1]->value() - bs.bedSizeY * 0.5,
+        pos_[2]->value());
     o.rotation = ss::Vec3(rot_[0]->value(), rot_[1]->value(), rot_[2]->value());
     ss::Vec3 oldScale = o.scale;
     ss::Vec3 ns(scale_[0]->value() / 100.0, scale_[1]->value() / 100.0, scale_[2]->value() / 100.0);
