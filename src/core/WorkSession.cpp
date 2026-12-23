@@ -31,6 +31,7 @@
 #include <unistd.h>
 #else
 #include <cstdio>
+#include <windows.h>
 #endif
 
 namespace ss {
@@ -629,16 +630,78 @@ std::string WorkSession::runPostProcess(const std::string& script, const std::st
         std::string expanded = GCodeWriter::applyScript(script, s, modelName, 0, 0.0, gcodePath);
         std::string cmd = script.find("{file}") != std::string::npos ? expanded : expanded + " " + quoted;
 #ifdef _WIN32
-        std::string full = "cmd.exe /c " + cmd + " 2>&1";
-        FILE* p = _popen(full.c_str(), "r");
-        if (!p) return "cannot start the command";
+        // Run cmd.exe hidden so no command prompt window pops up during export.
+        auto widen = [](const std::string& s) {
+            if (s.empty()) return std::wstring();
+            int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+            std::wstring w((size_t)n, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+            return w;
+        };
+        std::wstring wfull = L"cmd.exe /c " + widen(cmd) + L" 2>&1";
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+        HANDLE hRead = nullptr, hWrite = nullptr;
+        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return "cannot start the command";
+        SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+        HANDLE hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &sa, OPEN_EXISTING, 0, nullptr);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = hWrite;
+        si.hStdError = hWrite;
+        si.hStdInput = hNul;
+        PROCESS_INFORMATION pi{};
+        BOOL started = CreateProcessW(nullptr, wfull.data(), nullptr, nullptr, TRUE,
+            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        CloseHandle(hWrite);
+        if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+        if (!started) {
+            CloseHandle(hRead);
+            return "cannot start the command";
+        }
         std::string out;
-        char buf[4096];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, p)) > 0) out.append(buf, n);
-        int rc = _pclose(p);
+        auto start = std::chrono::steady_clock::now();
+        bool timedOut = false;
+        for (;;) {
+            DWORD avail = 0;
+            while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                char buf[4096];
+                DWORD want = avail < (DWORD)sizeof(buf) ? avail : (DWORD)sizeof(buf);
+                DWORD got = 0;
+                if (!ReadFile(hRead, buf, want, &got, nullptr) || got == 0) break;
+                out.append(buf, got);
+                avail -= got;
+            }
+            if (WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0) break;
+            auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
+            if (elapsed >= 60) {
+                TerminateProcess(pi.hProcess, 124);
+                WaitForSingleObject(pi.hProcess, 2000);
+                timedOut = true;
+                break;
+            }
+        }
+        // Drain any output left in the pipe after the process exits.
+        for (;;) {
+            DWORD avail = 0;
+            if (!PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) break;
+            char buf[4096];
+            DWORD want = avail < (DWORD)sizeof(buf) ? avail : (DWORD)sizeof(buf);
+            DWORD got = 0;
+            if (!ReadFile(hRead, buf, want, &got, nullptr) || got == 0) break;
+            out.append(buf, got);
+        }
+        DWORD rc = 1;
+        GetExitCodeProcess(pi.hProcess, &rc);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(hRead);
+        if (timedOut) return "exit code 124 command timed out";
         if (rc == 0) return "";
-        std::string msg = "exit code " + std::to_string(rc) + " " + out;
+        std::string msg = "exit code " + std::to_string((int)rc) + " " + out;
         return trim(msg);
 #else
         int pipefd[2];
