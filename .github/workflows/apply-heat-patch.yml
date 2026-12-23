@@ -1,0 +1,48 @@
+name: apply-heat-patch
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-heat-patch.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          base64 -d <<'PATCH' | gunzip > /tmp/heat.patch
+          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
+          PATCH
+          echo "c3ed00d6836b91706587461156b7ff013d60944f18de8d97e2d201723d1df30e  /tmp/heat.patch" | sha256sum -c -
+          git apply --check /tmp/heat.patch
+          git apply /tmp/heat.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Use Duet RRF3 start block with T0, G10 and M116 heating waits"
+          git push
