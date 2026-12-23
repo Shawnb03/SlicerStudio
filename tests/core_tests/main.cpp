@@ -421,6 +421,37 @@ static void testSliceSupports() {
         double treeFil = r.stats.byFeature[(int)Feature::Support].filamentMm;
         check(treeFil > 5.0, "tree supports extrude filament");
         check(treeFil < normalFil, "tree supports use less filament than grid supports on the table");
+        // Tree branches must stay outside every object outline and respect the XY gap.
+        {
+            Settings ts;
+            ts.supportEnabled = 1;
+            ts.supportType = 2;
+            ts.layerHeight = 0.3;
+            ts.firstLayerHeight = 0.3;
+            auto layers = Slicer::computeLayers(table, ts);
+            std::vector<double> lz, lh;
+            std::vector<Paths2> contours;
+            for (const auto& li : layers) {
+                lz.push_back(li.z);
+                lh.push_back(li.height);
+                Slice2D sl = MeshOps::sliceAtZ(table, li.z);
+                contours.push_back(!sl.loops.empty() ? Polygons::unite(sl.loops) : Paths2());
+            }
+            auto sup = Supports::generate(table, ts, lz, lh, contours);
+            bool anySupport = false;
+            bool staysOutside = true;
+            for (size_t i = 0; i < sup.size(); ++i) {
+                if (sup[i].empty()) continue;
+                anySupport = true;
+                if (contours[i].empty()) continue;
+                Paths2 grown = Polygons::offset(contours[i], (double)ts.supportXYGap);
+                double overlap = Polygons::pathsArea(Polygons::intersect(sup[i], grown));
+                if (overlap > 1e-4) staysOutside = false;
+            }
+            check(anySupport, "tree support boundary check has supports");
+            check(staysOutside, "tree supports stay outside the object outline and gap");
+        }
+
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");
         check(g.find(";TYPE:Support") != std::string::npos, "gcode marks support moves");
 

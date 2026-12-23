@@ -125,6 +125,17 @@ bool findOutside(const Paths2& grown, Vec2& p, double maxDist, double clearance)
     return false;
 }
 
+bool segmentHitsPaths(const Paths2& area, Vec2 a, Vec2 b) {
+    if (area.empty()) return false;
+    const int steps = 8;
+    for (int k = 0; k <= steps; ++k) {
+        double t = (double)k / (double)steps;
+        Vec2 p(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        if (Polygons::pointInPaths(area, p)) return true;
+    }
+    return false;
+}
+
 std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     const std::vector<double>& layerZ, const std::vector<double>& layerH,
     const std::vector<Paths2>& contours, bool slim) {
@@ -142,6 +153,12 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     if (slim) leanDeg = std::min(80.0, leanDeg * 1.2);
     double maxLean = std::tan(leanDeg * Math::PI / 180.0);
     double bedHX = (double)s.bedSizeX * 0.5 - 1.0, bedHY = (double)s.bedSizeY * 0.5 - 1.0;
+    Paths2 bed{bedRect(s)};
+
+    // Object outline grown by the support gap. Branches must stay outside this area.
+    std::vector<Paths2> grownAt((size_t)n);
+    for (int i = 0; i < n; ++i)
+        if (!contours[i].empty()) grownAt[i] = Polygons::offset(contours[i], xyGap);
 
     // Build tips: sample each overhang triangle at its lowest level.
     std::vector<std::vector<Branch>> tipsAt(n);
@@ -187,6 +204,8 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             cur.push_back(nb);
         }
 
+        const Paths2& grown = grownAt[i];
+
         // Lean branches toward a nearby branch so they merge smoothly.
         for (int a = 0; a < (int)cur.size(); ++a) {
             double bestD = mergeDist * 2.5 + cur[a].r;
@@ -203,7 +222,9 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             if (best >= 0) {
                 Vec2 dir = (below[best].p - below[a].p).normalized();
                 double step = std::min(bestD * 0.5, maxLean * dz);
-                cur[a].p = below[a].p + dir * step;
+                Vec2 cand = below[a].p + dir * step;
+                // Do not lean a branch through the model.
+                if (!segmentHitsPaths(grown, below[a].p, cand)) cur[a].p = cand;
             }
         }
 
@@ -227,6 +248,8 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                     if (d < mergeDist + cur[a].r + cur[b].r) {
                         double wa = cur[a].r * cur[a].r, wb = cur[b].r * cur[b].r;
                         Vec2 np = (cur[a].p * wa + cur[b].p * wb) / (wa + wb);
+                        // Never merge across or into an object boundary.
+                        if (segmentHitsPaths(grown, cur[a].p, np) || segmentHitsPaths(grown, cur[b].p, np)) continue;
                         double nr = std::sqrt(wa + wb) * (slim ? 0.85 : 1.0);
                         int keep = cur[a].id;
                         Branch nb;
@@ -242,22 +265,25 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             }
         }
 
-        // Avoid the model: push branches out of the grown model outline.
-        Paths2 grown;
-        if (!contours[i].empty()) grown = Polygons::offset(contours[i], xyGap);
+        if (slim) {
+            // Slim trees stay thin: keep the radius near the tip size.
+            for (auto& br : cur) br.r = std::min(br.r, tipR * 1.6);
+        }
+
+        // Keep the whole branch cross-section outside the model, including its radius.
+        double maxR = 0.0;
+        for (const auto& br : cur) maxR = std::max(maxR, br.r);
+        Paths2 safe;
+        if (!contours[i].empty()) safe = Polygons::offset(contours[i], xyGap + maxR + 0.05);
         std::vector<Branch> kept;
         for (auto br : cur) {
-            if (slim) {
-                // Slim trees stay thin: keep the radius near the tip size.
-                br.r = std::min(br.r, tipR * 1.6);
-            }
-            double maxPush = 1.5 + maxLean * dz * 2.0;
+            double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
             Vec2 pos = br.p;
-            if (!findOutside(grown, pos, maxPush, 0.25 + (double)s.lineWidth * 0.5)) continue;
+            if (!findOutside(safe, pos, maxPush, 0.0)) continue;
             if (std::abs(pos.x) > bedHX || std::abs(pos.y) > bedHY) {
                 pos.x = Math::clamp(pos.x, -bedHX, bedHX);
                 pos.y = Math::clamp(pos.y, -bedHY, bedHY);
-                if (Polygons::pointInPaths(grown, pos)) continue;
+                if (Polygons::pointInPaths(safe, pos)) continue;
             }
             br.p = pos;
             kept.push_back(br);
@@ -267,6 +293,13 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
         branches[i] = cur;
         below = cur;
         for (const auto& br : cur) output[i].push_back(circlePath(br.p, br.r));
+        if (!output[i].empty()) {
+            output[i] = Polygons::unite(output[i]);
+            // Safety clip: a branch may never overlap an object outline.
+            if (!grown.empty()) output[i] = Polygons::difference(output[i], grown);
+            output[i] = Polygons::intersect(output[i], bed);
+            output[i] = Polygons::simplify(output[i], 0.02);
+        }
     }
     return output;
 }
