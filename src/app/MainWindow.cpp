@@ -431,7 +431,7 @@ QMenu* MainWindow::buildModelsContextMenu() {
     add(QStringLiteral("Per-Object Settings..."), [this]() { onEditObjectOverrides(); });
     QMenu* extruderMenu = menu->addMenu(QStringLiteral("Extruder"));
     for (int t = 0; t < 16; ++t) {
-        add(extruderMenu, QStringLiteral("Tool %1").arg(t + 1), [this, t]() {
+        add(QStringLiteral("Tool %1").arg(t + 1), [this, t]() {
             if (selected_ < 0 || selected_ >= (int)session_.objects.size()) return;
             pushUndo();
             session_.objects[(size_t)selected_].extruder = t;
