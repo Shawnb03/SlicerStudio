@@ -1,0 +1,78 @@
+name: Temp apply coordinate patch
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        run: |
+          cat > /tmp/patch.b64 <<'PATCH'
+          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
+          PATCH
+          base64 -d /tmp/patch.b64 | gunzip > /tmp/coord.raw.patch
+          echo "d9909fdf2dad9124ebf5897d2f1a39a4bcddcff9589a88b5a28d32dc0301311c  /tmp/coord.raw.patch" | sha256sum -c -
+          git apply --verbose /tmp/coord.raw.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src tests
+          git commit -m "Print at printer coordinates: X0 Y0 at bed bottom-left corner"
+          git push origin HEAD:main
