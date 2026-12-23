@@ -283,11 +283,20 @@ struct CliOptions {
 
 void tryAttachConsole() {
 #ifdef _WIN32
+    // The GUI build is a Windows-subsystem program and has no console of its own.
+    // Attach to the parent console for CLI output, but keep redirected handles.
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE* f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
-        freopen_s(&f, "CONIN$", "r", stdin);
+        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+            FILE* f = nullptr;
+            freopen_s(&f, "CONOUT$", "w", stdout);
+            freopen_s(&f, "CONOUT$", "w", stderr);
+        }
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+        if (in == nullptr || in == INVALID_HANDLE_VALUE) {
+            FILE* f = nullptr;
+            freopen_s(&f, "CONIN$", "r", stdin);
+        }
     }
 #endif
 }
@@ -603,7 +612,7 @@ int main(int argc, char** argv) {
     // Keep logical core 0 for Windows; the app and its slicing workers use the other cores.
     ss::CpuAffinity::reserveSystemCore();
     CliOptions opts = CliOptions::parse(argc, argv);
-    if (opts.slice || opts.selfTestPath || opts.screenshotPath) tryAttachConsole();
+    if (opts.help || opts.version || opts.slice || opts.selfTestPath || opts.screenshotPath) tryAttachConsole();
 
     if (opts.help) {
         std::cout << HelpText << "\n";
