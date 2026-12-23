@@ -599,6 +599,13 @@ void Viewport::setShowModelInPreview(bool v) {
     markDirty();
 }
 
+void Viewport::setLayerLineScale(double scale) {
+    double s = ss::Math::clamp(scale, 0.4, 5.0);
+    if (std::abs(layerLineScale_ - s) < 1e-9) return;
+    layerLineScale_ = s;
+    markDirty();
+}
+
 void Viewport::setFeatureVisible(ss::Feature f, bool v) {
     int i = (int)f;
     if (i < 0 || i >= ss::FEATURE_COUNT) return;
@@ -876,9 +883,10 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
         int lower = currentLayer_ >= 0 ? std::min(currentLayer_, (int)preview_->layers.size()) : 0;
 
         VtxBatch bSolid, bTravel, bEmph;
-        bSolid.mode = GL_LINES; bSolid.width = 2.4f; bSolid.depthTest = false;
-        bTravel.mode = GL_LINES; bTravel.width = 1.4f; bTravel.depthTest = false;
-        bEmph.mode = GL_LINES; bEmph.width = 3.2f; bEmph.depthTest = false;
+        const float ls = (float)layerLineScale_;
+        bSolid.mode = GL_LINES; bSolid.width = 2.4f * ls; bSolid.depthTest = false;
+        bTravel.mode = GL_LINES; bTravel.width = 1.4f * ls; bTravel.depthTest = false;
+        bEmph.mode = GL_LINES; bEmph.width = 3.2f * ls; bEmph.depthTest = false;
 
         auto colorOf = [](ss::Feature f, int& r, int& g, int& b) {
             QColor c = Viewport::featureColor(f);

@@ -60,6 +60,8 @@ public:
     void clearPreview();
     void setCurrentLayer(int layer, int moveLimit = -1);
     void setShowModelInPreview(bool v);
+    // Scales the preview toolpath line thickness (1.0 = default).
+    void setLayerLineScale(double scale);
     void setFeatureVisible(ss::Feature f, bool v);
     // Machine simulation: shows a toolhead marker at the given tool position.
     void setToolhead(bool visible, const ss::Vec3& pos);
@@ -132,6 +134,7 @@ private:
     int currentLayer_ = -1;
     int moveLimit_ = -1;
     bool showModelInPreview_ = false;
+    double layerLineScale_ = 1.0;
     bool featureVisible_[ss::FEATURE_COUNT];
     int lastLayerCount_ = -1;
     int lastMoveCount_ = -1;

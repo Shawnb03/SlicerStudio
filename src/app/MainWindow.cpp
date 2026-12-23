@@ -747,6 +747,19 @@ QWidget* MainWindow::buildPreviewPanel() {
         viewport_->setShowModelInPreview(on);
     });
     row1->addWidget(showModelCheck_);
+    row1->addWidget(new QLabel(QStringLiteral("Line thickness:")));
+    QDoubleSpinBox* lineThicknessSpin = new QDoubleSpinBox(panel);
+    lineThicknessSpin->setRange(0.5, 4.0);
+    lineThicknessSpin->setSingleStep(0.1);
+    lineThicknessSpin->setDecimals(1);
+    lineThicknessSpin->setValue(1.0);
+    lineThicknessSpin->setSuffix(QStringLiteral("x"));
+    lineThicknessSpin->setFixedWidth(66);
+    lineThicknessSpin->setToolTip(QStringLiteral("Thickness of the preview layer lines. Higher values make each layer easier to see."));
+    connect(lineThicknessSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+        viewport_->setLayerLineScale(v);
+    });
+    row1->addWidget(lineThicknessSpin);
     QPushButton* layerHeightBtn = new QPushButton(QStringLiteral("Layer height..."));
     layerHeightBtn->setToolTip(QStringLiteral("Change the layer height of the current preview layer. Slice again to apply."));
     connect(layerHeightBtn, &QPushButton::clicked, this, [this]() { onEditLayerHeight(); });
