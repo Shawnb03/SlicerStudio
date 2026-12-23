@@ -1,0 +1,42 @@
+name: Apply preview line width fix
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix
+        shell: bash
+        run: |
+          cat > /tmp/thick.patch <<'PATCH'
+          diff --git a/src/app/ViewportGL.cpp b/src/app/ViewportGL.cpp
+          index 72bced9..bf43d82 100644
+          --- a/src/app/ViewportGL.cpp
+          +++ b/src/app/ViewportGL.cpp
+          @@ -876,9 +876,9 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
+                   int lower = currentLayer_ >= 0 ? std::min(currentLayer_, (int)preview_->layers.size()) : 0;
+           
+                   VtxBatch bSolid, bTravel, bEmph;
+          -        bSolid.mode = GL_LINES; bSolid.width = 1.25f; bSolid.depthTest = false;
+          -        bTravel.mode = GL_LINES; bTravel.width = 0.9f; bTravel.depthTest = false;
+          -        bEmph.mode = GL_LINES; bEmph.width = 1.7f; bEmph.depthTest = false;
+          +        bSolid.mode = GL_LINES; bSolid.width = 2.4f; bSolid.depthTest = false;
+          +        bTravel.mode = GL_LINES; bTravel.width = 1.4f; bTravel.depthTest = false;
+          +        bEmph.mode = GL_LINES; bEmph.width = 3.2f; bEmph.depthTest = false;
+           
+                   auto colorOf = [](ss::Feature f, int& r, int& g, int& b) {
+                       QColor c = Viewport::featureColor(f);
+          PATCH
+          echo "10a98292fceddbcefab4db0c979e5b7dee930370c06b58248c0294f47420ffff  /tmp/thick.patch" | sha256sum -c -
+          git apply /tmp/thick.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add -A
+          git commit -m "Draw preview layer toolpath lines thicker"
+          git push origin HEAD:main
