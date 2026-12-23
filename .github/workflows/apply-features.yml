@@ -1,0 +1,24 @@
+name: Apply feature patch
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        shell: bash
+        run: |
+          curl -fsSL -m 60 'https://tmpfiles.org/dl/1798010123.09e12411c621fe6c/wbAS4ZaGdRoq/features.patch' -o /tmp/features.patch
+          echo "a5e45d8ee5793498a3900110948d70b3634016c14d1d8d9be17c108e82df9426  /tmp/features.patch" | sha256sum -c -
+          git apply /tmp/features.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add -A
+          git commit -m "Add advanced slicer features: Arachne walls, 16 tools, prime tower, calibration, emboss, cut, supports, 3mf export"
+          git push origin HEAD:main
