@@ -876,9 +876,9 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
         int lower = currentLayer_ >= 0 ? std::min(currentLayer_, (int)preview_->layers.size()) : 0;
 
         VtxBatch bSolid, bTravel, bEmph;
-        bSolid.mode = GL_LINES; bSolid.width = 1.25f; bSolid.depthTest = false;
-        bTravel.mode = GL_LINES; bTravel.width = 0.9f; bTravel.depthTest = false;
-        bEmph.mode = GL_LINES; bEmph.width = 1.7f; bEmph.depthTest = false;
+        bSolid.mode = GL_LINES; bSolid.width = 2.4f; bSolid.depthTest = false;
+        bTravel.mode = GL_LINES; bTravel.width = 1.4f; bTravel.depthTest = false;
+        bEmph.mode = GL_LINES; bEmph.width = 3.2f; bEmph.depthTest = false;
 
         auto colorOf = [](ss::Feature f, int& r, int& g, int& b) {
             QColor c = Viewport::featureColor(f);
