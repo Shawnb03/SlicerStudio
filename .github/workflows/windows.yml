@@ -11,8 +11,8 @@ permissions:
 
 env:
   VERSION: 0.2.0
-  QT_VERSION: '6.8.3'
-  QT_ARCH: 'win64_msvc2022_64'
+  QT_VERSION: '6.5.3'
+  QT_ARCH: 'win64_msvc2019_64'
 
 jobs:
   build-windows-x64:
@@ -31,7 +31,7 @@ jobs:
         with:
           arch: x64
 
-      - name: Install Qt 6 (MSVC 2022 64-bit)
+      - name: Install Qt 6 (MSVC 2019 64-bit)
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -50,23 +50,7 @@ jobs:
           cmake -S . -B build-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build (Release)
-        run: |
-          New-Item -ItemType Directory -Force -Path build/smoke | Out-Null
-          cmake --build build-cpp --parallel 2>&1 | Tee-Object -FilePath build-cpp-build.log
-          $code = $LASTEXITCODE
-          Select-String -Path build-cpp-build.log -Pattern "error C[0-9]+|fatal error|error LNK|FAILED:|ninja: build stopped" | Select-Object -First 120 | ForEach-Object { $_.Line } | Set-Content build/smoke/build-errors.txt
-          if ($code -ne 0) {
-            Write-Host "--- build errors ---"
-            Get-Content build/smoke/build-errors.txt
-            exit $code
-          }
-
-      - name: Upload build errors (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-errors
-          path: build/smoke/build-errors.txt
+        run: cmake --build build-cpp --parallel
 
       - name: Run core unit tests
         run: |
@@ -100,7 +84,10 @@ jobs:
           if ($sig -ne "PE`0`0") { throw "Not a valid PE file." }
           if ($machine -ne 0x8664) { throw ("Not an x64 binary (machine 0x{0:X4})." -f $machine) }
           if ($magic -ne 0x20B) { throw ("Not a PE32+ (64-bit) image (magic 0x{0:X4})." -f $magic) }
-          Write-Host "OK: SlicerStudio.exe is a 64-bit x64 PE32+ binary."
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOffset + 24 + 68)
+          Write-Host ("PE subsystem: {0}" -f $subsystem)
+          if ($subsystem -ne 2) { throw ("Expected Windows GUI subsystem (2) so no console window opens; got {0}." -f $subsystem) }
+          Write-Host "OK: SlicerStudio.exe is a 64-bit x64 PE32+ binary with the Windows GUI subsystem."
 
       - name: Headless slice smoke test (tree supports + Z-axis contouring)
         run: |
