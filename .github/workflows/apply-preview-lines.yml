@@ -1,0 +1,53 @@
+name: Apply preview lines update
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-preview-lines.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Update preview defaults
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          vp = Path("src/app/ViewportGL.cpp")
+          s = vp.read_text()
+          old = "    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i != (int)ss::Feature::Travel;"
+          new = "    // Show only the outside wall of each layer by default. Other features can be turned on in the legend.\n    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i == (int)ss::Feature::PerimeterOuter;"
+          assert old in s, "default visibility line not found"
+          s = s.replace(old, new, 1)
+          old2 = "        const float solidPx = 2.4f * ls;\n        const float travelPx = 1.4f * ls;\n        const float emphPx = 3.2f * ls;"
+          new2 = "        const float solidPx = 5.0f * ls;\n        const float travelPx = 2.0f * ls;\n        const float emphPx = 6.5f * ls;"
+          assert old2 in s, "line thickness block not found"
+          s = s.replace(old2, new2, 1)
+          vp.write_text(s)
+
+          mw = Path("src/app/MainWindow.cpp")
+          t = mw.read_text()
+          old3 = "        cb->setChecked(feat != ss::Feature::Travel);"
+          new3 = "        cb->setChecked(feat == ss::Feature::PerimeterOuter);"
+          assert old3 in t, "legend default line not found"
+          t = t.replace(old3, new3, 1)
+          old4 = "    lineThicknessSpin->setToolTip(QStringLiteral(\"Thickness of the preview layer lines. Higher values make each layer easier to see.\"));"
+          new4 = "    lineThicknessSpin->setToolTip(QStringLiteral(\"Thickness of the preview layer lines. The preview shows only the outside wall of each layer by default. Use the Show boxes to add other lines.\"));"
+          assert old4 in t, "line thickness tooltip not found"
+          t = t.replace(old4, new4, 1)
+          mw.write_text(t)
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/app/ViewportGL.cpp src/app/MainWindow.cpp
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "Show only outer wall layers in preview and make lines thicker"
+          git push origin HEAD:main
