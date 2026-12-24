@@ -1,0 +1,57 @@
+name: Revert round preview strands
+on:
+  push:
+    paths:
+      - .github/workflows/apply-revert.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        shell: bash
+        run: |
+          base64 -d <<'B64' | gunzip > preview.patch
+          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
+          B64
+          test "$(sha256sum preview.patch | cut -c1-16)" = "b39c8e2fd67102f8"
+          git apply preview.patch
+          rm preview.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/app/ViewportGL.cpp
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "Revert round preview strands to full-width layered strands"
+          git push origin HEAD:main
