@@ -221,7 +221,10 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             }
             if (best >= 0) {
                 Vec2 dir = (below[best].p - below[a].p).normalized();
-                double step = std::min(bestD * 0.5, maxLean * dz);
+                // Keep the branch circle overlapping the one above it so the tree is one
+                // continuous body from the overhang down to the build plate.
+                double overlapStep = 0.6 * (below[a].r + cur[a].r);
+                double step = std::min({bestD * 0.5, maxLean * dz, overlapStep});
                 Vec2 cand = below[a].p + dir * step;
                 // Do not lean a branch through the model.
                 if (!segmentHitsPaths(grown, below[a].p, cand)) cur[a].p = cand;
@@ -251,6 +254,10 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         // Never merge across or into an object boundary.
                         if (segmentHitsPaths(grown, cur[a].p, np) || segmentHitsPaths(grown, cur[b].p, np)) continue;
                         double nr = std::sqrt(wa + wb) * (slim ? 0.85 : 1.0);
+                        // The merged circle must still overlap both parent branches, or the
+                        // branch would jump sideways and leave a gap between two layers.
+                        if ((np - cur[a].p).length() > 0.85 * (nr + cur[a].r) ||
+                            (np - cur[b].p).length() > 0.85 * (nr + cur[b].r)) continue;
                         int keep = cur[a].id;
                         Branch nb;
                         nb.p = np;
@@ -267,7 +274,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
 
         if (slim) {
             // Slim trees stay thin: keep the radius near the tip size.
-            for (auto& br : cur) br.r = std::min(br.r, tipR * 1.6);
+            for (auto& br : cur) br.r = std::min(br.r, tipR * 1.2);
         }
 
         // Keep the whole branch cross-section outside the model, including its radius.
@@ -276,15 +283,33 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
         Paths2 safe;
         if (!contours[i].empty()) safe = Polygons::offset(contours[i], xyGap + maxR + 0.05);
         std::vector<Branch> kept;
+        const double maxSearch = 2.0 * std::sqrt(bedHX * bedHX + bedHY * bedHY);
         for (auto br : cur) {
             double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
             Vec2 pos = br.p;
-            if (!findOutside(safe, pos, maxPush, 0.0)) continue;
-            if (std::abs(pos.x) > bedHX || std::abs(pos.y) > bedHY) {
-                pos.x = Math::clamp(pos.x, -bedHX, bedHX);
-                pos.y = Math::clamp(pos.y, -bedHY, bedHY);
-                if (Polygons::pointInPaths(safe, pos)) continue;
+            if (!findOutside(safe, pos, maxPush, 0.0)) {
+                // The object blocks the local path. Search farther around the branch, then
+                // fall back to the nearest free bed point, so the branch never vanishes
+                // before it reaches the build plate.
+                pos = br.p;
+                if (!findOutside(safe, pos, maxSearch, 0.0)) {
+                    bool found = false;
+                    double best = 1e18;
+                    Vec2 bestPt;
+                    for (double gx = -bedHX; gx <= bedHX + 1e-9; gx += 2.0) {
+                        for (double gy = -bedHY; gy <= bedHY + 1e-9; gy += 2.0) {
+                            Vec2 q(gx, gy);
+                            if (Polygons::pointInPaths(safe, q)) continue;
+                            double dd = (q - br.p).length();
+                            if (dd < best) { best = dd; bestPt = q; found = true; }
+                        }
+                    }
+                    if (!found) continue; // the whole bed is occupied by the object and gap
+                    pos = bestPt;
+                }
             }
+            pos.x = Math::clamp(pos.x, -bedHX, bedHX);
+            pos.y = Math::clamp(pos.y, -bedHY, bedHY);
             br.p = pos;
             kept.push_back(br);
         }
@@ -292,13 +317,35 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
 
         branches[i] = cur;
         below = cur;
-        for (const auto& br : cur) output[i].push_back(circlePath(br.p, br.r));
+        // Every tree foot on the build plate gets a wider first-layer pad so the support
+        // is firmly attached to the plate.
+        const double basePad = i == 0 ? std::max(0.4, (double)s.lineWidth * 0.8) : 0.0;
+        for (const auto& br : cur) output[i].push_back(circlePath(br.p, br.r + basePad));
         if (!output[i].empty()) {
             output[i] = Polygons::unite(output[i]);
             // Safety clip: a branch may never overlap an object outline.
             if (!grown.empty()) output[i] = Polygons::difference(output[i], grown);
             output[i] = Polygons::intersect(output[i], bed);
             output[i] = Polygons::simplify(output[i], 0.02);
+        }
+    }
+    // Guarantee that every piece of tree support is connected down to layer 0.
+    // Remove any island that still has no overlap with the layer below it.
+    for (int i = 1; i < n; ++i) {
+        if (output[i].empty()) continue;
+        Paths2 kept;
+        for (const auto& poly : output[i]) {
+            Paths2 one{poly};
+            if (output[i - 1].empty()) continue;
+            double inter = Polygons::pathsArea(Polygons::intersect(one, output[i - 1]));
+            if (inter > 1e-3) kept.push_back(poly);
+        }
+        output[i] = std::move(kept);
+        if (output[i].empty()) {
+            // No support can remain at this layer; clear the layers above it too so no
+            // floating tree is left in the air.
+            for (int j = i + 1; j < n; ++j) output[j].clear();
+            break;
         }
     }
     return output;

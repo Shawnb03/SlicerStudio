@@ -792,12 +792,21 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     int interfaceLayers = (int)Math::clamp((double)baseSettings.supportInterfaceLayers, 0.0, 10.0);
     std::vector<bool> supportTop((size_t)n, false);
     bool slopedSupports = Supports::supportTypeIndex(baseSettings) == 4 || Supports::supportTypeIndex(baseSettings) == 5;
+    bool treeSupports = Supports::isTree(baseSettings);
     for (int i = 0; i < n; ++i) {
         if (supportPolys[i].empty()) continue;
         if (i + 1 >= n || supportPolys[i + 1].empty()) { supportTop[i] = true; continue; }
         if (slopedSupports) continue; // Fan/gusset grow downward; only the contact layer is a roof.
         Paths2 diff = Polygons::difference(supportPolys[i], supportPolys[i + 1]);
-        if (!diff.empty() && Polygons::pathsArea(diff) > 0.25) supportTop[i] = true;
+        if (treeSupports) {
+            // Tree branches merge and bend on their way down. Only a real roof (a large
+            // part of the branch ending here) is an interface layer; small changes where
+            // two branches join are still normal support.
+            double areaHere = Polygons::pathsArea(supportPolys[i]);
+            if (areaHere > 1e-6 && Polygons::pathsArea(diff) > std::max(0.25, 0.5 * areaHere)) supportTop[i] = true;
+        } else if (!diff.empty() && Polygons::pathsArea(diff) > 0.25) {
+            supportTop[i] = true;
+        }
     }
 
     for (int i = 0; i < n; ++i) {
