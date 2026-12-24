@@ -1003,11 +1003,6 @@ void Viewport::initGLWidget() {
     glctx_->api.load(resolve);
     if (glctx_->api.valid) {
         glctx_->resources = initGLResources(glctx_->api, glctx_->program, glctx_->vbo, glctx_->uMVP);
-        if (glctx_->resources && glctx_->api.getString) {
-            const char* ver = reinterpret_cast<const char*>(glctx_->api.getString(GL_VERSION));
-            if (ver) std::fprintf(stderr, "SlicerStudio viewport: OpenGL 2.0 engine on %s (%s)\n",
-                glctx_->api.vendor.c_str(), ver);
-        }
     }
     viewW_ = width();
     viewH_ = height();
