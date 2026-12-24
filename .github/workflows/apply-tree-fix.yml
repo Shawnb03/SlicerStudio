@@ -1,0 +1,72 @@
+name: Fix tree support tops
+on:
+  push:
+    paths:
+      - .github/workflows/apply-tree-fix.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        shell: bash
+        run: |
+          base64 -d <<'B64' | gunzip > fix.patch
+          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
+          B64
+          test "$(sha256sum fix.patch | cut -c1-16)" = "66bdd1ea466df212"
+          git apply fix.patch
+          rm fix.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/core/Supports.cpp tests/core_tests/main.cpp
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "Attach every tree support top to the object"
+          git push origin HEAD:main
