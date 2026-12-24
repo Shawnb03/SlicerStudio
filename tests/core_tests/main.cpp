@@ -450,6 +450,28 @@ static void testSliceSupports() {
             }
             check(anySupport, "tree support boundary check has supports");
             check(staysOutside, "tree supports stay outside the object outline and gap");
+
+            // Tree supports must also reach the object and attach under its overhang.
+            int top = -1;
+            for (int i = (int)sup.size() - 1; i >= 0; --i)
+                if (!sup[i].empty()) { top = i; break; }
+            check(top >= 0, "tree support attachment check has a top layer");
+            if (top >= 0) {
+                const double overhangZ = 16.0; // underside of the table slab in makeTable()
+                double gap = overhangZ - lz[top];
+                check(gap >= (double)ts.supportZGap - 1e-6 &&
+                      gap <= (double)ts.supportZGap + ts.layerHeight + 1e-6,
+                      "tree support top layer reaches within Z gap of the overhang");
+                Slice2D slab = MeshOps::sliceAtZ(table, overhangZ + 0.05);
+                Paths2 footprint = !slab.loops.empty() ? Polygons::unite(slab.loops) : Paths2();
+                double under = Polygons::pathsArea(Polygons::intersect(sup[top], footprint));
+                check(under > 1.0, "tree support top layer sits under the overhang footprint");
+                if (!contours[top].empty()) {
+                    Paths2 nearBand = Polygons::offset(contours[top], (double)ts.supportXYGap + 0.5);
+                    double near = Polygons::pathsArea(Polygons::intersect(sup[top], nearBand));
+                    check(near > 1e-4, "tree support top layer comes close to the object at the attachment layer");
+                }
+            }
         }
 
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");
