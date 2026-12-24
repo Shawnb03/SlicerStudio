@@ -5,6 +5,7 @@ on:
       - .github/workflows/republish-release.yml
 permissions:
   contents: write
+  actions: read
 jobs:
   publish:
     runs-on: ubuntu-latest
