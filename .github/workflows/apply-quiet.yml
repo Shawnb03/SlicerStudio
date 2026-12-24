@@ -1,0 +1,46 @@
+name: Apply quiet startup
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-quiet.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Remove viewport startup log
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          vp = Path("src/app/ViewportGL.cpp")
+          s = vp.read_text()
+          old = """    if (glctx_->api.valid) {
+        glctx_->resources = initGLResources(glctx_->api, glctx_->program, glctx_->vbo, glctx_->uMVP);
+        if (glctx_->resources && glctx_->api.getString) {
+            const char* ver = reinterpret_cast<const char*>(glctx_->api.getString(GL_VERSION));
+            if (ver) std::fprintf(stderr, "SlicerStudio viewport: OpenGL 2.0 engine on %s (%s)\\n",
+                glctx_->api.vendor.c_str(), ver);
+        }
+    }"""
+          new = """    if (glctx_->api.valid) {
+        glctx_->resources = initGLResources(glctx_->api, glctx_->program, glctx_->vbo, glctx_->uMVP);
+    }"""
+          assert old in s, "startup log block not found"
+          s = s.replace(old, new, 1)
+          vp.write_text(s)
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/app/ViewportGL.cpp
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "Remove viewport startup log message"
+          git push origin HEAD:main
