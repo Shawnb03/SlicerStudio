@@ -19,24 +19,14 @@ jobs:
       - name: Remove viewport startup log
         run: |
           python3 - <<'PY'
+          import base64
           from pathlib import Path
-
           vp = Path("src/app/ViewportGL.cpp")
           s = vp.read_text()
-          old = """    if (glctx_->api.valid) {
-        glctx_->resources = initGLResources(glctx_->api, glctx_->program, glctx_->vbo, glctx_->uMVP);
-        if (glctx_->resources && glctx_->api.getString) {
-            const char* ver = reinterpret_cast<const char*>(glctx_->api.getString(GL_VERSION));
-            if (ver) std::fprintf(stderr, "SlicerStudio viewport: OpenGL 2.0 engine on %s (%s)\\n",
-                glctx_->api.vendor.c_str(), ver);
-        }
-    }"""
-          new = """    if (glctx_->api.valid) {
-        glctx_->resources = initGLResources(glctx_->api, glctx_->program, glctx_->vbo, glctx_->uMVP);
-    }"""
+          old = base64.b64decode("ICAgIGlmIChnbGN0eF8tPmFwaS52YWxpZCkgewogICAgICAgIGdsY3R4Xy0+cmVzb3VyY2VzID0gaW5pdEdMUmVzb3VyY2VzKGdsY3R4Xy0+YXBpLCBnbGN0eF8tPnByb2dyYW0sIGdsY3R4Xy0+dmJvLCBnbGN0eF8tPnVNVlApOwogICAgICAgIGlmIChnbGN0eF8tPnJlc291cmNlcyAmJiBnbGN0eF8tPmFwaS5nZXRTdHJpbmcpIHsKICAgICAgICAgICAgY29uc3QgY2hhciogdmVyID0gcmVpbnRlcnByZXRfY2FzdDxjb25zdCBjaGFyKj4oZ2xjdHhfLT5hcGkuZ2V0U3RyaW5nKEdMX1ZFUlNJT04pKTsKICAgICAgICAgICAgaWYgKHZlcikgc3RkOjpmcHJpbnRmKHN0ZGVyciwgIlNsaWNlclN0dWRpbyB2aWV3cG9ydDogT3BlbkdMIDIuMCBlbmdpbmUgb24gJXMgKCVzKVxuIiwKICAgICAgICAgICAgICAgIGdsY3R4Xy0+YXBpLnZlbmRvci5jX3N0cigpLCB2ZXIpOwogICAgICAgIH0KICAgIH0=").decode()
+          new = base64.b64decode("ICAgIGlmIChnbGN0eF8tPmFwaS52YWxpZCkgewogICAgICAgIGdsY3R4Xy0+cmVzb3VyY2VzID0gaW5pdEdMUmVzb3VyY2VzKGdsY3R4Xy0+YXBpLCBnbGN0eF8tPnByb2dyYW0sIGdsY3R4Xy0+dmJvLCBnbGN0eF8tPnVNVlApOwogICAgfQ==").decode()
           assert old in s, "startup log block not found"
-          s = s.replace(old, new, 1)
-          vp.write_text(s)
+          vp.write_text(s.replace(old, new, 1))
           PY
           git config user.name "Shawnb03"
           git config user.email "Shawnb03@yahoo.com"
