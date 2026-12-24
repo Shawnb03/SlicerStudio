@@ -105,10 +105,13 @@ struct Branch {
     std::vector<std::pair<Vec2, double>> anchors;
 };
 
-bool overlapsAnchors(const Vec2& p, double r,
-    const std::vector<std::pair<Vec2, double>>& anchors) {
+// True when the circle at p with radius r supports every circle from the layer above:
+// the upper circle may stick out by at most slopeStep, so the tree wall stays a
+// printable slope and never makes a horizontal overhang of its own.
+bool supportsAbove(const Vec2& p, double r,
+    const std::vector<std::pair<Vec2, double>>& anchors, double slopeStep) {
     for (const auto& a : anchors) {
-        if ((p - a.first).length() > 0.95 * (r + a.second)) return false;
+        if ((p - a.first).length() + a.second > r + slopeStep + 1e-9) return false;
     }
     return true;
 }
@@ -275,15 +278,19 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         Vec2 np = (cur[a].p * wa + cur[b].p * wb) / (wa + wb);
                         // Never merge across or into an object boundary.
                         if (segmentHitsPaths(grown, cur[a].p, np) || segmentHitsPaths(grown, cur[b].p, np)) continue;
-                        double nr = std::sqrt(wa + wb) * (slim ? 0.85 : 1.0);
+                        double nr = std::max(std::sqrt(wa + wb) * (slim ? 0.85 : 1.0),
+                            std::max(cur[a].r, cur[b].r));
                         // The merged circle must still overlap both parent branches, or the
                         // branch would jump sideways and leave a gap between two layers.
                         if ((np - cur[a].p).length() > 0.85 * (nr + cur[a].r) ||
                             (np - cur[b].p).length() > 0.85 * (nr + cur[b].r)) continue;
-                        // The merged branch must also stay connected to the branches on
-                        // the layer above that both parents came from.
-                        if (!overlapsAnchors(np, nr, cur[a].anchors) ||
-                            !overlapsAnchors(np, nr, cur[b].anchors)) continue;
+                        // The merged circle must cover both parent branches from the layer
+                        // above, up to the allowed branch slope. If they are still too far
+                        // apart, do not merge yet; a sudden wide cap would be an overhang
+                        // on the tree support itself.
+                        const double slopeStep = maxLean * dz;
+                        if (!supportsAbove(np, nr, cur[a].anchors, slopeStep) ||
+                            !supportsAbove(np, nr, cur[b].anchors, slopeStep)) continue;
                         int keep = cur[a].id;
                         Branch nb;
                         nb.p = np;
@@ -305,11 +312,12 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             for (auto& br : cur) br.r = std::min(br.r, tipR * 1.2);
         }
 
-        // Keep the whole branch cross-section outside the model, including its radius.
+        // Keep the branch center outside the model gap. The output clip below still
+        // trims any part of the round strand that comes within the XY gap.
         double maxR = 0.0;
         for (const auto& br : cur) maxR = std::max(maxR, br.r);
         Paths2 safe;
-        if (!contours[i].empty()) safe = Polygons::offset(contours[i], xyGap + maxR + 0.05);
+        if (!contours[i].empty()) safe = Polygons::offset(contours[i], xyGap + 0.05);
         std::vector<Branch> kept;
         for (auto br : cur) {
             double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
@@ -321,7 +329,8 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                 // support top that does not touch the object. The clip below still
                 // keeps the XY gap to the model wall.
                 placed = true;
-            } else if (findOutside(safe, pos, maxPush, 0.0) && overlapsAnchors(pos, br.r, br.anchors)) {
+            } else if (findOutside(safe, pos, maxPush, 0.0) &&
+                       supportsAbove(pos, br.r, br.anchors, maxLean * dz)) {
                 placed = true;
             } else {
                 // The straight push broke continuity with the layer above. Look for the
@@ -334,7 +343,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         double a = 2.0 * Math::PI * k / 24.0;
                         Vec2 q(br.p.x + d * std::cos(a), br.p.y + d * std::sin(a));
                         if (Polygons::pointInPaths(safe, q)) continue;
-                        if (!overlapsAnchors(q, br.r, br.anchors)) continue;
+                        if (!supportsAbove(q, br.r, br.anchors, maxLean * dz)) continue;
                         pos = q;
                         placed = true;
                         break;
@@ -344,7 +353,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             if (!placed) continue; // blocked: drop the branch cleanly instead of jumping
             pos.x = Math::clamp(pos.x, -bedHX, bedHX);
             pos.y = Math::clamp(pos.y, -bedHY, bedHY);
-            if (!overlapsAnchors(pos, br.r, br.anchors)) continue;
+            if (!supportsAbove(pos, br.r, br.anchors, maxLean * dz)) continue;
             br.p = pos;
             br.anchors.clear();
             kept.push_back(std::move(br));

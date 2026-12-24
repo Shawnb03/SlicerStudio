@@ -542,6 +542,17 @@ static void testSliceSupports() {
                 }
             }
             check(topCount > 0 && allTopsAttached, "every tree support top ends under the object");
+            // Tree supports must be printable without overhangs of their own: each layer
+            // may stick out past the layer below only by the branch slope allowance.
+            bool noTreeOverhang = true;
+            double maxLean = std::tan((double)ts.treeBranchAngle * Math::PI / 180.0);
+            for (int i = 1; i < (int)sup.size(); ++i) {
+                if (sup[i].empty() || sup[i - 1].empty()) continue;
+                double dz = lz[i] - lz[i - 1];
+                Paths2 allowed = Polygons::offset(sup[i - 1], maxLean * dz + 0.05);
+                if (Polygons::pathsArea(Polygons::difference(sup[i], allowed)) > 0.05) noTreeOverhang = false;
+            }
+            check(noTreeOverhang, "tree supports have no overhangs between layers");
         }
         // Sloped undersides need tips at their local height, not all at the lowest corner.
         {
