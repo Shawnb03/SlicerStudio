@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ss {
@@ -95,7 +96,18 @@ struct Branch {
     Vec2 p;
     double r = 0.4;
     int id = 0;
+    // Circles on the layer just above that this branch must overlap. This keeps every
+    // branch continuous from layer to layer, so no free-floating tree tops are left.
+    std::vector<std::pair<Vec2, double>> anchors;
 };
+
+bool overlapsAnchors(const Vec2& p, double r,
+    const std::vector<std::pair<Vec2, double>>& anchors) {
+    for (const auto& a : anchors) {
+        if ((p - a.first).length() > 0.95 * (r + a.second)) return false;
+    }
+    return true;
+}
 
 Path2 circlePath(Vec2 c, double r, int segments = 14) {
     Path2 p;
@@ -176,6 +188,11 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             samples.push_back((o.tri[k] + o.tri[(k + 1) % 3]) * 0.5);
         }
         for (const auto& sp : samples) {
+            // A tip that sits over solid model on its own layer does not need support:
+            // that part of the overhang is already held up by the model below. Starting
+            // a tree there makes it get pushed sideways out of the model and leaves a
+            // support that is not attached to the object.
+            if (li >= 0 && !grownAt[li].empty() && Polygons::pointInPaths(grownAt[li], sp)) continue;
             bool dup = false;
             for (const auto& t : tipsAt[li])
                 if ((t.p - sp).length() < tipR * 1.2) { dup = true; break; }
@@ -201,7 +218,8 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             nb.p = b.p;
             nb.r = b.r;
             nb.id = b.id;
-            cur.push_back(nb);
+            nb.anchors.push_back({b.p, b.r});
+            cur.push_back(std::move(nb));
         }
 
         const Paths2& grown = grownAt[i];
@@ -258,11 +276,17 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         // branch would jump sideways and leave a gap between two layers.
                         if ((np - cur[a].p).length() > 0.85 * (nr + cur[a].r) ||
                             (np - cur[b].p).length() > 0.85 * (nr + cur[b].r)) continue;
+                        // The merged branch must also stay connected to the branches on
+                        // the layer above that both parents came from.
+                        if (!overlapsAnchors(np, nr, cur[a].anchors) ||
+                            !overlapsAnchors(np, nr, cur[b].anchors)) continue;
                         int keep = cur[a].id;
                         Branch nb;
                         nb.p = np;
                         nb.r = nr;
                         nb.id = keep;
+                        nb.anchors = cur[a].anchors;
+                        nb.anchors.insert(nb.anchors.end(), cur[b].anchors.begin(), cur[b].anchors.end());
                         cur[a] = nb;
                         cur.erase(cur.begin() + b);
                         merged = true;
@@ -283,35 +307,37 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
         Paths2 safe;
         if (!contours[i].empty()) safe = Polygons::offset(contours[i], xyGap + maxR + 0.05);
         std::vector<Branch> kept;
-        const double maxSearch = 2.0 * std::sqrt(bedHX * bedHX + bedHY * bedHY);
         for (auto br : cur) {
             double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
             Vec2 pos = br.p;
-            if (!findOutside(safe, pos, maxPush, 0.0)) {
-                // The object blocks the local path. Search farther around the branch, then
-                // fall back to the nearest free bed point, so the branch never vanishes
-                // before it reaches the build plate.
+            bool placed = false;
+            if (findOutside(safe, pos, maxPush, 0.0) && overlapsAnchors(pos, br.r, br.anchors)) {
+                placed = true;
+            } else {
+                // The straight push broke continuity with the layer above. Look for the
+                // nearest free point that still overlaps the branch above, so the branch
+                // bends around the model instead of jumping sideways and leaving a
+                // support top that does not touch the object.
                 pos = br.p;
-                if (!findOutside(safe, pos, maxSearch, 0.0)) {
-                    bool found = false;
-                    double best = 1e18;
-                    Vec2 bestPt;
-                    for (double gx = -bedHX; gx <= bedHX + 1e-9; gx += 2.0) {
-                        for (double gy = -bedHY; gy <= bedHY + 1e-9; gy += 2.0) {
-                            Vec2 q(gx, gy);
-                            if (Polygons::pointInPaths(safe, q)) continue;
-                            double dd = (q - br.p).length();
-                            if (dd < best) { best = dd; bestPt = q; found = true; }
-                        }
+                for (double d = 0.1; d <= maxPush + 1e-9 && !placed; d += 0.1) {
+                    for (int k = 0; k < 24; ++k) {
+                        double a = 2.0 * Math::PI * k / 24.0;
+                        Vec2 q(br.p.x + d * std::cos(a), br.p.y + d * std::sin(a));
+                        if (Polygons::pointInPaths(safe, q)) continue;
+                        if (!overlapsAnchors(q, br.r, br.anchors)) continue;
+                        pos = q;
+                        placed = true;
+                        break;
                     }
-                    if (!found) continue; // the whole bed is occupied by the object and gap
-                    pos = bestPt;
                 }
             }
+            if (!placed) continue; // blocked: drop the branch cleanly instead of jumping
             pos.x = Math::clamp(pos.x, -bedHX, bedHX);
             pos.y = Math::clamp(pos.y, -bedHY, bedHY);
+            if (!overlapsAnchors(pos, br.r, br.anchors)) continue;
             br.p = pos;
-            kept.push_back(br);
+            br.anchors.clear();
+            kept.push_back(std::move(br));
         }
         cur = std::move(kept);
 

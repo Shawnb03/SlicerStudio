@@ -472,6 +472,24 @@ static void testSliceSupports() {
                     check(near > 1e-4, "tree support top layer comes close to the object at the attachment layer");
                 }
             }
+            // Every branch top must end under the object, not in mid-air. A branch that
+            // jumps sideways and breaks from the layer above leaves a detached top.
+            bool allTopsAttached = true;
+            int topCount = 0;
+            for (int i = 0; i < (int)sup.size(); ++i) {
+                for (const auto& poly : sup[i]) {
+                    Paths2 one{poly};
+                    double aboveOverlap = i + 1 < (int)sup.size()
+                        ? Polygons::pathsArea(Polygons::intersect(one, sup[i + 1])) : 0.0;
+                    if (aboveOverlap > 1e-3) continue;
+                    ++topCount;
+                    double zAbove = lz[i] + (double)ts.supportZGap + lh[i] + 0.02;
+                    Slice2D up = MeshOps::sliceAtZ(table, zAbove);
+                    Paths2 upPoly = !up.loops.empty() ? Polygons::unite(up.loops) : Paths2();
+                    if (Polygons::pathsArea(Polygons::intersect(one, upPoly)) < 0.01) allTopsAttached = false;
+                }
+            }
+            check(topCount > 0 && allTopsAttached, "every tree support top ends under the object");
         }
 
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");
