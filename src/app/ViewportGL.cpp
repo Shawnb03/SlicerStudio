@@ -928,6 +928,20 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             ? (double)previewSettings_.outerWallWidth : baseW;
         const double fallbackH = std::max(0.03, (double)previewSettings_.layerHeight);
 
+        auto addTri = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
+            double bright, int r, int g, int b) {
+            ss::Vec3 n = (p1 - p0).cross(p2 - p0);
+            double nl = n.length();
+            double shade = 0.55;
+            if (nl > 1e-12) {
+                n = n / nl;
+                shade = 0.52 + 0.48 * std::abs(n.dot(light));
+            }
+            shade *= bright;
+            pushTri(batch, p0, p1, p2,
+                std::min(255, (int)(r * shade)), std::min(255, (int)(g * shade)),
+                std::min(255, (int)(b * shade)));
+        };
         auto addQuad = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
             const ss::Vec3& p3, double bright, int r, int g, int b) {
             ss::Vec3 n = (p1 - p0).cross(p2 - p0);
@@ -944,8 +958,8 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             pushTri(batch, p0, p1, p2, cr, cg, cb);
             pushTri(batch, p0, p2, p3, cr, cg, cb);
         };
-        // One extrusion move becomes a short solid strand: rounded top across the line width
-        // and tall as the layer height, closed with end caps.
+        // One extrusion move becomes a round solid strand: a full circular/elliptical
+        // cross-section across the line width and layer height, closed with end caps.
         auto addBead = [&](VtxBatch& batch, const ss::ToolMove& mv, double bright) {
             double dx = mv.to.x - mv.from.x;
             double dy = mv.to.y - mv.from.y;
@@ -961,28 +975,51 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
                 zTop = preview_->layers[mv.layer].z;
             }
             h = std::max(0.02, h);
-            // Slight overlap between layers and between side-by-side strands closes any
-            // hairline gap, so the printed object looks solid and not see-through.
-            double zBot = zTop - h - 0.01;
-            w += 0.02;
-            const double hw = w * 0.5;
+            // Round strands overlap their neighbors a little in X and Z. The overlap is
+            // large enough to close the corners between four neighboring strands, so the
+            // object stays sealed and you cannot see through between layers.
+            const double rx = w * 0.73;
+            const double rz = h * 0.73;
+            const double zc = zTop - h * 0.5;
+            const int N = 8;
+            ss::Vec3 aTop[N + 1], aBot[N + 1], bTop[N + 1], bBot[N + 1];
+            for (int k = 0; k <= N; ++k) {
+                double u = -1.0 + 2.0 * (double)k / (double)N;
+                double off = u * rx;
+                double prof = std::sqrt(std::max(0.0, 1.0 - u * u));
+                double zt = std::max(0.0, zc + rz * prof);
+                double zb = std::max(0.0, zc - rz * prof);
+                aTop[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zt);
+                aBot[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zb);
+                bTop[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zt);
+                bBot[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zb);
+            }
             int r, g, b;
             colorOf(mv.feature, r, g, b);
-            ss::Vec3 aL0(mv.from.x - side.x * hw, mv.from.y - side.y * hw, zBot);
-            ss::Vec3 aR0(mv.from.x + side.x * hw, mv.from.y + side.y * hw, zBot);
-            ss::Vec3 aL1(mv.from.x - side.x * hw, mv.from.y - side.y * hw, zTop);
-            ss::Vec3 aR1(mv.from.x + side.x * hw, mv.from.y + side.y * hw, zTop);
-            ss::Vec3 bL0(mv.to.x - side.x * hw, mv.to.y - side.y * hw, zBot);
-            ss::Vec3 bR0(mv.to.x + side.x * hw, mv.to.y + side.y * hw, zBot);
-            ss::Vec3 bL1(mv.to.x - side.x * hw, mv.to.y - side.y * hw, zTop);
-            ss::Vec3 bR1(mv.to.x + side.x * hw, mv.to.y + side.y * hw, zTop);
-            // Flat, full-width top fills the whole layer height; side walls and end caps
-            // close the strand on all sides.
-            addQuad(batch, aL1, aR1, bR1, bL1, bright, r, g, b);
-            addQuad(batch, aL0, aL1, bL1, bL0, bright, r, g, b);
-            addQuad(batch, aR0, bR0, bR1, aR1, bright, r, g, b);
-            addQuad(batch, aL0, aR0, aR1, aL1, bright, r, g, b);
-            addQuad(batch, bL0, bL1, bR1, bR0, bright, r, g, b);
+            for (int k = 0; k < N; ++k) {
+                addQuad(batch, aTop[k], aTop[k + 1], bTop[k + 1], bTop[k], bright, r, g, b);
+                addQuad(batch, aBot[k], bBot[k], bBot[k + 1], aBot[k + 1], bright, r, g, b);
+            }
+            // Round end caps, built as a fan from the center of each ellipse.
+            std::vector<ss::Vec3> ringA, ringB;
+            ringA.reserve(2 * N);
+            ringB.reserve(2 * N);
+            for (int k = 0; k <= N; ++k) {
+                ringA.push_back(aTop[k]);
+                ringB.push_back(bTop[k]);
+            }
+            for (int k = N - 1; k >= 1; --k) {
+                ringA.push_back(aBot[k]);
+                ringB.push_back(bBot[k]);
+            }
+            ss::Vec3 ca(mv.from.x, mv.from.y, std::max(0.0, zc));
+            ss::Vec3 cb(mv.to.x, mv.to.y, std::max(0.0, zc));
+            const int nr = (int)ringA.size();
+            for (int k = 0; k < nr; ++k) {
+                int kn = (k + 1) % nr;
+                addTri(batch, ca, ringA[k], ringA[kn], bright, r, g, b);
+                addTri(batch, cb, ringB[kn], ringB[k], bright, r, g, b);
+            }
         };
 
         // Completed layers below the current one (no travels).
