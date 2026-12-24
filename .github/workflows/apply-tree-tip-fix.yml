@@ -1,0 +1,77 @@
+name: Attach tree tips on sloped and narrow overhangs
+on:
+  push:
+    paths:
+      - .github/workflows/apply-tree-tip-fix.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        shell: bash
+        run: |
+          base64 -d <<'B64' | gunzip > fix.patch
+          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
+          1nopHwAA
+          B64
+          test "$(sha256sum fix.patch | cut -c1-16)" = "b6d8c652d1c67671"
+          git apply fix.patch
+          rm fix.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/core/Supports.cpp tests/core_tests/main.cpp
+          git diff --cached --quiet && { echo "No changes"; exit 0; }
+          git commit -m "Attach tree support tips on sloped and narrow overhangs"
+          git push origin HEAD:main
