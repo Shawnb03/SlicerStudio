@@ -110,6 +110,58 @@ static Mesh makeTable() {
     return m;
 }
 
+// A solid with a sloped underside: the overhang is low at x = -10 and high at x = 10.
+static Mesh makeWedgeOverhang() {
+    Mesh m;
+    double x0 = -10, x1 = 10, y0 = -5, y1 = 5, zb0 = 8, zb1 = 10, zt = 12;
+    m.vertices = {
+        Vec3(x0, y0, zb0), Vec3(x1, y0, zb1), Vec3(x1, y1, zb1), Vec3(x0, y1, zb0),
+        Vec3(x0, y0, zt), Vec3(x1, y0, zt), Vec3(x1, y1, zt), Vec3(x0, y1, zt),
+    };
+    const int t[] = {
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+        1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    };
+    for (int i = 0; i < 36; i += 3) m.triangles.emplace_back(t[i], t[i + 1], t[i + 2]);
+    return m;
+}
+
+// A box with a small 1 mm ledge on top: tips near the edge must not be pushed off it.
+static Mesh makeLedgeOverhang() {
+    Mesh m = makeBox(20, 20, 8, 0, 0, 0);
+    m.append(makeBox(22, 22, 2, 0, 0, 8));
+    return m;
+}
+
+static bool allTreeTopsAttached(const Mesh& mesh, const Settings& s, int& topCount) {
+    topCount = 0;
+    bool attached = true;
+    auto layers = Slicer::computeLayers(mesh, s);
+    std::vector<double> lz, lh;
+    std::vector<Paths2> contours;
+    for (const auto& li : layers) {
+        lz.push_back(li.z);
+        lh.push_back(li.height);
+        Slice2D sl = MeshOps::sliceAtZ(mesh, li.z);
+        contours.push_back(!sl.loops.empty() ? Polygons::unite(sl.loops) : Paths2());
+    }
+    auto sup = Supports::generate(mesh, s, lz, lh, contours);
+    for (int i = 0; i < (int)sup.size(); ++i) {
+        for (const auto& poly : sup[i]) {
+            Paths2 one{poly};
+            double aboveOverlap = i + 1 < (int)sup.size()
+                ? Polygons::pathsArea(Polygons::intersect(one, sup[i + 1])) : 0.0;
+            if (aboveOverlap > 1e-3) continue;
+            ++topCount;
+            double zAbove = lz[i] + (double)s.supportZGap + lh[i] + 0.02;
+            Slice2D up = MeshOps::sliceAtZ(mesh, zAbove);
+            Paths2 upPoly = !up.loops.empty() ? Polygons::unite(up.loops) : Paths2();
+            if (Polygons::pathsArea(Polygons::intersect(one, upPoly)) < 0.01) attached = false;
+        }
+    }
+    return attached;
+}
+
 // A UV sphere with radius r sitting at z = z0.
 static Mesh makeSphere(double r, int rings, int sectors, double z0) {
     Mesh m;
@@ -490,6 +542,28 @@ static void testSliceSupports() {
                 }
             }
             check(topCount > 0 && allTopsAttached, "every tree support top ends under the object");
+        }
+        // Sloped undersides need tips at their local height, not all at the lowest corner.
+        {
+            Settings ws;
+            ws.supportEnabled = 1;
+            ws.supportType = 2;
+            ws.layerHeight = 0.21;
+            ws.firstLayerHeight = 0.21;
+            int wedgeTops = 0;
+            check(allTreeTopsAttached(makeWedgeOverhang(), ws, wedgeTops) && wedgeTops > 0,
+                  "tree supports attach to a sloped overhang");
+        }
+        // Narrow ledges: a tip pushed out by the branch radius would sit off the edge.
+        {
+            Settings ls;
+            ls.supportEnabled = 1;
+            ls.supportType = 3; // tree slim has the smallest tip radius
+            ls.layerHeight = 0.21;
+            ls.firstLayerHeight = 0.21;
+            int ledgeTops = 0;
+            check(allTreeTopsAttached(makeLedgeOverhang(), ls, ledgeTops) && ledgeTops > 0,
+                  "tree support tips stay under a narrow overhang ledge");
         }
 
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");

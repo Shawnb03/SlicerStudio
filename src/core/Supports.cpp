@@ -19,6 +19,7 @@ struct OverhangTri {
     double zMin = 0, zMax = 0, cz = 0;
     Path2 tri;
     Vec2 centroid;
+    Vec3 v[3];
 };
 
 std::vector<OverhangTri> collectOverhangTriangles(const Mesh& mesh, const Settings& s) {
@@ -43,6 +44,9 @@ std::vector<OverhangTri> collectOverhangTriangles(const Mesh& mesh, const Settin
         // Ignore the flat underside of an object that rests directly on the bed.
         if (o.zMax <= 0.05) continue;
         o.tri = Path2{Vec2(a.x, a.y), Vec2(b.x, b.y), Vec2(c.x, c.y)};
+        o.v[0] = a;
+        o.v[1] = b;
+        o.v[2] = c;
         if (Polygons::pathArea(o.tri) < 1e-4) continue;
         output.push_back(std::move(o));
     }
@@ -172,36 +176,36 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     for (int i = 0; i < n; ++i)
         if (!contours[i].empty()) grownAt[i] = Polygons::offset(contours[i], xyGap);
 
-    // Build tips: sample each overhang triangle at its lowest level.
+    // Build tips: sample each overhang triangle at the local height of each sample.
+    // Sloped undersides need tips at different layers across the face, not all at the
+    // lowest corner of the triangle, or the support stops short of the higher part.
     std::vector<std::vector<Branch>> tipsAt(n);
-    for (const auto& o : oh) {
-        double zTip = o.zMin - zGap;
+    auto addTip = [&](Vec2 sp, double sampleZ) {
+        double zTip = sampleZ - zGap;
         int li = -1;
         for (int i = 0; i < n; ++i) {
             if (layerZ[i] <= zTip + 1e-9) li = i;
             else break;
         }
-        if (li < 0) continue;
-        std::vector<Vec2> samples{o.centroid};
+        if (li < 0) return;
+        // A tip that sits over solid model on its own layer does not need support:
+        // that part of the overhang is already held up by the model below. Starting
+        // a tree there makes it get pushed sideways out of the model and leaves a
+        // support that is not attached to the object.
+        if (!grownAt[li].empty() && Polygons::pointInPaths(grownAt[li], sp)) return;
+        for (const auto& t : tipsAt[li])
+            if ((t.p - sp).length() < tipR * 1.2) return;
+        Branch br;
+        br.p = sp;
+        br.r = tipR;
+        tipsAt[li].push_back(br);
+    };
+    for (const auto& o : oh) {
+        addTip(o.centroid, o.cz);
         for (int k = 0; k < 3; ++k) {
-            samples.push_back(o.tri[k]);
-            samples.push_back((o.tri[k] + o.tri[(k + 1) % 3]) * 0.5);
-        }
-        for (const auto& sp : samples) {
-            // A tip that sits over solid model on its own layer does not need support:
-            // that part of the overhang is already held up by the model below. Starting
-            // a tree there makes it get pushed sideways out of the model and leaves a
-            // support that is not attached to the object.
-            if (li >= 0 && !grownAt[li].empty() && Polygons::pointInPaths(grownAt[li], sp)) continue;
-            bool dup = false;
-            for (const auto& t : tipsAt[li])
-                if ((t.p - sp).length() < tipR * 1.2) { dup = true; break; }
-            if (!dup) {
-                Branch br;
-                br.p = sp;
-                br.r = tipR;
-                tipsAt[li].push_back(br);
-            }
+            addTip(o.tri[k], o.v[k].z);
+            Vec3 mid = (o.v[k] + o.v[(k + 1) % 3]) * 0.5;
+            addTip(Vec2(mid.x, mid.y), mid.z);
         }
     }
 
@@ -311,7 +315,13 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
             Vec2 pos = br.p;
             bool placed = false;
-            if (findOutside(safe, pos, maxPush, 0.0) && overlapsAnchors(pos, br.r, br.anchors)) {
+            if (br.anchors.empty()) {
+                // New tip: keep it exactly under its overhang sample. Pushing it out by
+                // the full branch radius can move it off a narrow ledge, leaving a
+                // support top that does not touch the object. The clip below still
+                // keeps the XY gap to the model wall.
+                placed = true;
+            } else if (findOutside(safe, pos, maxPush, 0.0) && overlapsAnchors(pos, br.r, br.anchors)) {
                 placed = true;
             } else {
                 // The straight push broke continuity with the layer above. Look for the
