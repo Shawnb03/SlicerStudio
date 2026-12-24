@@ -450,7 +450,8 @@ Viewport::Viewport(QWidget* parent) : QWidget(parent) {
     setMinimumSize(300, 220);
     setCursor(Qt::ArrowCursor);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
-    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i != (int)ss::Feature::Travel;
+    // Show only the outside wall of each layer by default. Other features can be turned on in the legend.
+    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i == (int)ss::Feature::PerimeterOuter;
     updateCameraBasis();
 
     // QOpenGLWidget needs a real windowing system. On the headless/offscreen platform the
@@ -884,9 +885,9 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
 
         VtxBatch bSolid, bTravel, bEmph;
         const float ls = (float)layerLineScale_;
-        const float solidPx = 2.4f * ls;
-        const float travelPx = 1.4f * ls;
-        const float emphPx = 3.2f * ls;
+        const float solidPx = 5.0f * ls;
+        const float travelPx = 2.0f * ls;
+        const float emphPx = 6.5f * ls;
         // Thick lines are drawn as triangles, so the thickness works on every GPU.
         bSolid.mode = GL_TRIANGLES; bSolid.width = 1.0f; bSolid.depthTest = false;
         bTravel.mode = GL_TRIANGLES; bTravel.width = 1.0f; bTravel.depthTest = false;
