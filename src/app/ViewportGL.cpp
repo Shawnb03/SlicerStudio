@@ -450,8 +450,8 @@ Viewport::Viewport(QWidget* parent) : QWidget(parent) {
     setMinimumSize(300, 220);
     setCursor(Qt::ArrowCursor);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
-    // Show only the outside wall of each layer by default. Other features can be turned on in the legend.
-    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i == (int)ss::Feature::PerimeterOuter;
+    // Show all feature types by default (travel moves stay off), like Simplify3D.
+    for (int i = 0; i < ss::FEATURE_COUNT; ++i) featureVisible_[i] = i != (int)ss::Feature::Travel;
     updateCameraBasis();
 
     // QOpenGLWidget needs a real windowing system. On the headless/offscreen platform the
@@ -875,23 +875,23 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
     if (mode_ == ViewMode::Preview && preview_ && !preview_->moves.empty()) {
         const auto& moves = preview_->moves;
         const int n = (int)moves.size();
-        int curStart = 0, curEnd = n;
-        if (currentLayer_ >= 0) {
+        const bool hasCurrent = currentLayer_ >= 0;
+        int curStart = n, curEnd = n;
+        if (hasCurrent) {
             curStart = firstIndexOfLayer(moves, currentLayer_);
             curEnd = firstIndexOfLayer(moves, currentLayer_ + 1);
         }
         int curLimit = moveLimit_ >= 0 ? std::min(curEnd, curStart + moveLimit_) : curEnd;
-        int lower = currentLayer_ >= 0 ? std::min(currentLayer_, (int)preview_->layers.size()) : 0;
+        int lower = hasCurrent ? std::min(currentLayer_, (int)preview_->layers.size()) : (int)preview_->layers.size();
 
         VtxBatch bSolid, bTravel, bEmph;
         const float ls = (float)layerLineScale_;
-        const float solidPx = 5.0f * ls;
-        const float travelPx = 2.0f * ls;
-        const float emphPx = 6.5f * ls;
-        // Thick lines are drawn as triangles, so the thickness works on every GPU.
-        bSolid.mode = GL_TRIANGLES; bSolid.width = 1.0f; bSolid.depthTest = false;
+        const float travelPx = 1.6f * ls;
+        // Extruded moves are solid 3D strands with their real line width and layer height,
+        // depth tested and shaded, so stacked layers look like a solid printed object.
+        bSolid.mode = GL_TRIANGLES; bSolid.width = 1.0f; bSolid.depthTest = true;
         bTravel.mode = GL_TRIANGLES; bTravel.width = 1.0f; bTravel.depthTest = false;
-        bEmph.mode = GL_TRIANGLES; bEmph.width = 1.0f; bEmph.depthTest = false;
+        bEmph.mode = GL_TRIANGLES; bEmph.width = 1.0f; bEmph.depthTest = true;
         auto pushThick = [&](VtxBatch& batch, const ss::Vec3& a, const ss::Vec3& b, float px, int r, int g, int bl) {
             ss::Vec3 d = b - a;
             double len = d.length();
@@ -921,10 +921,79 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
                 return false; // pure retract / Z move
             return true;
         };
-        auto addSeg = [&](VtxBatch& batch, const ss::ToolMove& mv, float px) {
+
+        const ss::Vec3 light = ss::Vec3(0.35, -0.55, 0.76).normalized();
+        const double baseW = std::max(0.05, (double)previewSettings_.lineWidth);
+        const double outerW = (double)previewSettings_.outerWallWidth > 1e-6
+            ? (double)previewSettings_.outerWallWidth : baseW;
+        const double fallbackH = std::max(0.03, (double)previewSettings_.layerHeight);
+
+        auto addTri = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
+            double bright, int r, int g, int b) {
+            ss::Vec3 n = (p1 - p0).cross(p2 - p0);
+            double nl = n.length();
+            double shade = 0.55;
+            if (nl > 1e-12) {
+                n = n / nl;
+                shade = 0.52 + 0.48 * std::abs(n.dot(light));
+            }
+            shade *= bright;
+            pushTri(batch, p0, p1, p2,
+                std::min(255, (int)(r * shade)), std::min(255, (int)(g * shade)),
+                std::min(255, (int)(b * shade)));
+        };
+        auto addQuad = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
+            const ss::Vec3& p3, double bright, int r, int g, int b) {
+            ss::Vec3 n = (p1 - p0).cross(p2 - p0);
+            double nl = n.length();
+            double shade = 0.55;
+            if (nl > 1e-12) {
+                n = n / nl;
+                shade = 0.52 + 0.48 * std::abs(n.dot(light));
+            }
+            shade *= bright;
+            int cr = std::min(255, (int)(r * shade));
+            int cg = std::min(255, (int)(g * shade));
+            int cb = std::min(255, (int)(b * shade));
+            pushTri(batch, p0, p1, p2, cr, cg, cb);
+            pushTri(batch, p0, p2, p3, cr, cg, cb);
+        };
+        // One extrusion move becomes a short solid strand: rounded top across the line width
+        // and tall as the layer height, closed with end caps.
+        auto addBead = [&](VtxBatch& batch, const ss::ToolMove& mv, double bright) {
+            double dx = mv.to.x - mv.from.x;
+            double dy = mv.to.y - mv.from.y;
+            double len = std::sqrt(dx * dx + dy * dy);
+            if (len < 1e-9) return;
+            ss::Vec3 side(-dy / len, dx / len, 0.0);
+            double w = (mv.feature == ss::Feature::PerimeterOuter ? outerW : baseW) * (double)ls;
+            w = std::max(0.05, std::min(w, 4.0));
+            double h = fallbackH;
+            double zTop = mv.to.z;
+            if (mv.layer >= 0 && mv.layer < (int)preview_->layers.size()) {
+                h = preview_->layers[mv.layer].height;
+                zTop = preview_->layers[mv.layer].z;
+            }
+            h = std::max(0.02, h);
+            double zBot = zTop - h;
             int r, g, b;
             colorOf(mv.feature, r, g, b);
-            pushThick(batch, mv.from, mv.to, px, r, g, b);
+            const int N = 4;
+            ss::Vec3 pa[N + 1], pb[N + 1];
+            for (int k = 0; k <= N; ++k) {
+                double u = -1.0 + 2.0 * (double)k / (double)N;
+                double off = u * w * 0.5;
+                double prof = 0.32 + 0.68 * std::sqrt(std::max(0.0, 1.0 - u * u));
+                double z = zBot + h * prof;
+                pa[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, z);
+                pb[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, z);
+            }
+            for (int k = 0; k < N; ++k)
+                addQuad(batch, pa[k], pa[k + 1], pb[k + 1], pb[k], bright, r, g, b);
+            for (int k = 1; k < N; ++k) {
+                addTri(batch, pa[0], pa[k + 1], pa[k], bright, r, g, b);
+                addTri(batch, pb[0], pb[k], pb[k + 1], bright, r, g, b);
+            }
         };
 
         // Completed layers below the current one (no travels).
@@ -935,11 +1004,11 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
                 const ss::ToolMove& mv = moves[i];
                 if (mv.feature == ss::Feature::Travel) continue;
                 if (!usable(mv)) continue;
-                addSeg(bSolid, mv, solidPx);
+                addBead(bSolid, mv, 1.0);
             }
         }
 
-        // Current layer: travels first (dashed), then its extrusions on top.
+        // Current layer: travels first (dashed), then its extrusions highlighted on top.
         const double dashOn = 2.0 * worldPerPx;
         const double dashOff = 2.0 * worldPerPx;
         for (int i = curStart; i < curLimit; ++i) {
@@ -963,7 +1032,7 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             const ss::ToolMove& mv = moves[i];
             if (mv.feature == ss::Feature::Travel) continue;
             if (!usable(mv)) continue;
-            addSeg(bEmph, mv, emphPx);
+            addBead(bEmph, mv, 1.14);
         }
         if (!bSolid.v.empty()) out.push_back(std::move(bSolid));
         if (!bTravel.v.empty()) out.push_back(std::move(bTravel));

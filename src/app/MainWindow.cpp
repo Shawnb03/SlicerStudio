@@ -755,7 +755,7 @@ QWidget* MainWindow::buildPreviewPanel() {
     lineThicknessSpin->setValue(1.0);
     lineThicknessSpin->setSuffix(QStringLiteral("x"));
     lineThicknessSpin->setFixedWidth(66);
-    lineThicknessSpin->setToolTip(QStringLiteral("Thickness of the preview layer lines. The preview shows only the outside wall of each layer by default. Use the Show boxes to add other lines."));
+    lineThicknessSpin->setToolTip(QStringLiteral("Width scale of the preview extrusion strands. 1.0x uses the real line width from the process settings."));
     connect(lineThicknessSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
         viewport_->setLayerLineScale(v);
     });
@@ -802,7 +802,7 @@ QWidget* MainWindow::buildPreviewPanel() {
             .arg(col.red()).arg(col.green()).arg(col.blue()));
         ch->addWidget(swatch);
         QCheckBox* cb = new QCheckBox(shortNames[f], cell);
-        cb->setChecked(feat == ss::Feature::PerimeterOuter);
+        cb->setChecked(feat != ss::Feature::Travel);
         cb->setToolTip(qs(ss::SettingsTable::featureName(feat)));
         connect(cb, &QCheckBox::toggled, this, [this](bool) {
             if (!updatingLegend_) syncViewportFeatures();
