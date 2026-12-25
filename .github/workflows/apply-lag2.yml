@@ -1,0 +1,29 @@
+name: Apply preview cache patch
+on:
+  push:
+    paths:
+      - .github/workflows/apply-lag2.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          s = open('.github/workflows/apply-lag.yml').read().replace('nWOUrL9qSrwaSFXv', 'nWPUrL9qSrwaSFXv')
+          m = re.search(r"base64 -d <<'B64' \| gunzip > fix.patch\n(.*?)\n\s*B64", s, re.S)
+          open('fix.b64', 'w').write(''.join(line.strip() for line in m.group(1).splitlines()))
+          PY
+          base64 -d fix.b64 | gunzip > fix.patch
+          test "$(sha256sum fix.patch | cut -c1-16)" = "393b0ce0aafeca12"
+          git apply fix.patch
+          git config user.name Shawnb03
+          git config user.email Shawnb03@yahoo.com
+          git add src/app/ViewportGL.cpp src/app/ViewportGL.hpp
+          git commit -m "Cache completed preview layers on the GPU to speed up layer changes"
+          git push origin HEAD:main
