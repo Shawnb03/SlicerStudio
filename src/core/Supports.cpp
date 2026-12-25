@@ -680,7 +680,7 @@ std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vec
             for (size_t k = 0; k < pr.points.size(); ++k) {
                 const Vec2& pt = pr.points[k];
                 double contactZ = std::numeric_limits<double>::max();
-                if (hasZ) {
+                if (hasZ && pr.worldZ[k] >= 0.0) {
                     contactZ = pr.worldZ[k];
                 } else {
                     for (const auto& o : oh) {

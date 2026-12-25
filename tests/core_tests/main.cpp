@@ -1177,6 +1177,16 @@ static void testModifiersAndPainting() {
         check(r.ok && hasFeature(r, Feature::Support), "manual support paint adds a column with automatic supports off");
         check(r.stats.byFeature[(int)Feature::Support].filamentMm > 0.0,
               "manual support paint extrudes filament");
+        // Painted on the build plate (-1 height): the column ends at the overhang above.
+        PaintRegion bed;
+        bed.blocker = false;
+        bed.radius = 1.5;
+        bed.points.push_back(Vec2(15, 0));
+        bed.worldZ.push_back(-1.0);
+        std::vector<PaintRegion> bedPaints{bed};
+        SliceResult rb = Slicer::sliceMesh(table, s, nullptr, nullptr, nullptr, &bedPaints);
+        check(rb.ok && hasFeature(rb, Feature::Support),
+              "manual support paint on the build plate adds a column under the overhang");
     }
     // Paint-on support blocker: removes the automatic supports under the painted stroke.
     {

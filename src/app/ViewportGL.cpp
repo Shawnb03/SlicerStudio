@@ -1315,6 +1315,51 @@ void Viewport::paintOverlay(QPainter& p, int w, int h) const {
         }
     }
 
+    // Support paint marks and the brush cursor on the model or build plate.
+    if (mode_ == ViewMode::Prepare && objects_) {
+        for (const auto& o : *objects_) {
+            if (o.supportPaints.empty()) continue;
+            ss::Mat4 m = o.matrix();
+            for (const auto& sp : o.supportPaints) {
+                const bool hasZ = sp.zs.size() == sp.points.size();
+                for (size_t i = 0; i < sp.points.size(); ++i) {
+                    double z = (hasZ && sp.zs[i] >= -0.5) ? sp.zs[i] : 0.0;
+                    ss::Vec3 wp = m.apply(ss::Vec3(sp.points[i].x, sp.points[i].y, z));
+                    QPointF s;
+                    if (!projectWith(wp, w, h, s)) continue;
+                    QPointF s2;
+                    double rpx = 4.0;
+                    if (projectWith(wp + right_ * std::max(0.3, sp.radius), w, h, s2)) {
+                        double dx = s2.x() - s.x(), dy = s2.y() - s.y();
+                        rpx = std::max(2.0, std::sqrt(dx * dx + dy * dy));
+                    }
+                    QColor c = sp.blocker ? QColor(255, 90, 90, 110) : QColor(90, 230, 130, 110);
+                    p.setPen(QPen(c, 1.0));
+                    p.setBrush(QColor(c.red(), c.green(), c.blue(), 45));
+                    p.drawEllipse(s, rpx, rpx);
+                }
+            }
+        }
+        if (tool_ == ViewTool::PaintSupport && paintHover_) {
+            QPointF s;
+            if (projectWith(paintHoverWorld_, w, h, s)) {
+                QPointF s2;
+                double rpx = 6.0;
+                if (projectWith(paintHoverWorld_ + right_ * std::max(0.3, paintRadius), w, h, s2)) {
+                    double dx = s2.x() - s.x(), dy = s2.y() - s.y();
+                    rpx = std::max(3.0, std::sqrt(dx * dx + dy * dy));
+                }
+                QColor c = paintBlocker ? QColor(255, 70, 70) : QColor(70, 240, 120);
+                p.setPen(QPen(c, 2.5));
+                p.setBrush(QColor(c.red(), c.green(), c.blue(), 55));
+                p.drawEllipse(s, rpx, rpx);
+                p.setPen(QPen(Qt::white, 1.5));
+                p.setBrush(c);
+                p.drawEllipse(s, 3.0, 3.0);
+            }
+        }
+    }
+
     // Mode badge and hint text.
     QString title = mode_ == ViewMode::Prepare ? QStringLiteral("PREPARE") : QStringLiteral("PREVIEW");
     QString sub;
@@ -1528,10 +1573,44 @@ bool Viewport::pickObjectSurface(const QPointF& pos, int& index, ss::Vec3& hitPo
     return index >= 0;
 }
 
+// Surface point under the cursor for support painting: the model surface first, then
+// the build plate.
+bool Viewport::pickPaintSurface(const QPointF& pos, ss::Vec3& hit) const {
+    int index = -1;
+    ss::Vec3 hp;
+    if (pickObjectSurface(pos, index, hp)) { hit = hp; return true; }
+    ss::Vec3 origin, dir;
+    screenToRay(pos, origin, dir);
+    if (std::abs(dir.z) > 1e-6) {
+        double t = -origin.z / dir.z;
+        if (t > 0) {
+            ss::Vec3 p = origin + dir * t;
+            if (std::abs(p.x) <= bed_.x * 0.5 && std::abs(p.y) <= bed_.y * 0.5) { hit = p; return true; }
+        }
+    }
+    return false;
+}
+
 void Viewport::paintAt(const QPointF& pos) {
     int index = -1;
     ss::Vec3 hp;
-    if (!pickObjectSurface(pos, index, hp) || !objects_) return;
+    bool onModel = pickObjectSurface(pos, index, hp);
+    if (!onModel) {
+        // Support paint also works on the build plate. The stroke belongs to the selected model.
+        if (tool_ != ViewTool::PaintSupport || !objects_ || selected_ < 0 || selected_ >= (int)objects_->size()) return;
+        ss::Vec3 origin, dir;
+        screenToRay(pos, origin, dir);
+        if (std::abs(dir.z) <= 1e-6) return;
+        double t = -origin.z / dir.z;
+        if (t <= 0) return;
+        ss::Vec3 p = origin + dir * t;
+        if (std::abs(p.x) > bed_.x * 0.5 || std::abs(p.y) > bed_.y * 0.5) return;
+        hp = p;
+        index = selected_;
+    }
+    if (!objects_) return;
+    paintHover_ = true;
+    paintHoverWorld_ = hp;
     ss::SceneObject& o = (*objects_)[index];
     ss::Mat4 inv = o.matrix().invertAffine();
     ss::Vec3 lp = inv.apply(hp);
@@ -1567,7 +1646,8 @@ void Viewport::paintAt(const QPointF& pos) {
             if (paintStroke_->zs.size() < paintStroke_->points.size())
                 paintStroke_->zs.resize(paintStroke_->points.size(), 0.0);
             paintStroke_->points.push_back(p2);
-            paintStroke_->zs.push_back(lp.z);
+            // Bed hits store -1 so the support column ends at the lowest overhang above.
+            paintStroke_->zs.push_back(onModel ? lp.z : -1.0);
         } else {
             return;
         }
@@ -1686,6 +1766,16 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
                         .arg(hp.y + bed_.y * 0.5, 0, 'f', 1));
                 }
             }
+        }
+        if (tool_ == ViewTool::PaintSupport && mode_ == ViewMode::Prepare && objects_) {
+            ss::Vec3 hp;
+            if (pickPaintSurface(pos, hp)) {
+                paintHover_ = true;
+                paintHoverWorld_ = hp;
+            } else {
+                paintHover_ = false;
+            }
+            markDirty();
         }
     }
 }

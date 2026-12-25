@@ -109,6 +109,7 @@ private:
     void screenToRay(const QPointF& pos, ss::Vec3& origin, ss::Vec3& dir) const;
     bool pickPoint(const QPointF& pos, ss::Vec3& hit) const;
     bool pickObjectSurface(const QPointF& pos, int& index, ss::Vec3& hitPoint) const;
+    bool pickPaintSurface(const QPointF& pos, ss::Vec3& hit) const;
     void paintAt(const QPointF& pos);
     void buildBatches(std::vector<VtxBatch>& out, bool includeCompleted = true) const;
     void markDirty();
@@ -156,6 +157,8 @@ private:
     bool painting_ = false;
     ss::SupportPaint* paintStroke_ = nullptr;
     ss::MaterialPaint* materialStroke_ = nullptr;
+    bool paintHover_ = false;
+    ss::Vec3 paintHoverWorld_;
     bool toolheadVisible_ = false;
     ss::Vec3 toolheadPos_;
 
