@@ -600,6 +600,78 @@ static void testSliceSupports() {
             check(allTreeTopsAttached(makeRecessOverhang(), rs, recessTops) && recessTops > 0,
                   "tree supports route out of a recess and attach to its ceiling overhang");
         }
+        // Fine layers (0.08 mm): the allowed lean per layer is very small. Branches
+        // must still bend, merge and reach the build plate without overhangs.
+        {
+            Settings fs;
+            fs.supportEnabled = 1;
+            fs.supportType = 2;
+            fs.layerHeight = 0.08;
+            fs.firstLayerHeight = 0.2;
+            int fineTops = 0;
+            check(allTreeTopsAttached(table, fs, fineTops) && fineTops > 0,
+                  "tree supports work at 0.08 mm layer height");
+            auto layers = Slicer::computeLayers(table, fs);
+            std::vector<double> lz, lh;
+            std::vector<Paths2> contours;
+            for (const auto& li : layers) {
+                lz.push_back(li.z);
+                lh.push_back(li.height);
+                Slice2D sl = MeshOps::sliceAtZ(table, li.z);
+                contours.push_back(!sl.loops.empty() ? Polygons::unite(sl.loops) : Paths2());
+            }
+            auto sup = Supports::generate(table, fs, lz, lh, contours);
+            check(!sup.empty() && !sup[0].empty(), "0.08 mm tree supports reach the build plate");
+            bool fineNoOverhang = true;
+            double maxLeanFine = std::tan((double)fs.treeBranchAngle * Math::PI / 180.0);
+            for (int i = 1; i < (int)sup.size(); ++i) {
+                if (sup[i].empty() || sup[i - 1].empty()) continue;
+                double dz = lz[i] - lz[i - 1];
+                Paths2 allowed = Polygons::offset(sup[i - 1], maxLeanFine * dz + 0.05);
+                if (Polygons::pathsArea(Polygons::difference(sup[i], allowed)) > 0.05) fineNoOverhang = false;
+            }
+            check(fineNoOverhang, "0.08 mm tree supports have no overhangs between layers");
+            // Smallest branch angle gives a very small lean per layer at 0.08 mm.
+            Settings fsMin = fs;
+            fsMin.treeBranchAngle = 5.0;
+            int minTops = 0;
+            check(allTreeTopsAttached(table, fsMin, minTops) && minTops > 0,
+                  "0.08 mm tree supports work with the smallest branch angle");
+            // Largest angle and smallest tip diameter.
+            Settings fsMax = fs;
+            fsMax.treeBranchAngle = 80.0;
+            fsMax.treeTipDiameter = 0.3;
+            fsMax.supportXYGap = 0.0;
+            int maxTops = 0;
+            check(allTreeTopsAttached(table, fsMax, maxTops) && maxTops > 0,
+                  "0.08 mm tree supports work with the largest branch angle and smallest tip");
+        }
+        // Tree branch diameter changes the branch size and filament use.
+        {
+            Settings ts = s;
+            ts.supportInterfaceLayers = 0;
+            ts.treeBranchDiameter = 0.8;
+            SliceResult thin = Slicer::sliceMesh(table, ts);
+            ts.treeBranchDiameter = 4.0;
+            SliceResult thick = Slicer::sliceMesh(table, ts);
+            check(thin.ok && thick.ok, "tree branch diameter slices");
+            check(thick.stats.byFeature[(int)Feature::Support].filamentMm >
+                  thin.stats.byFeature[(int)Feature::Support].filamentMm,
+                  "larger tree branch diameter uses more support filament");
+        }
+        // Support density changes the infill inside tree branches.
+        {
+            Settings ts = s;
+            ts.supportInterfaceLayers = 0;
+            ts.supportDensity = 10.0;
+            SliceResult low = Slicer::sliceMesh(table, ts);
+            ts.supportDensity = 80.0;
+            SliceResult high = Slicer::sliceMesh(table, ts);
+            check(low.ok && high.ok, "tree support density slices");
+            check(high.stats.byFeature[(int)Feature::Support].filamentMm >
+                  low.stats.byFeature[(int)Feature::Support].filamentMm,
+                  "higher support density uses more tree support filament");
+        }
 
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");
         check(g.find(";TYPE:Support") != std::string::npos, "gcode marks support moves");

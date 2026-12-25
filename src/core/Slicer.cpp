@@ -891,16 +891,36 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
             double ifaceSpacing = lw / (Math::clamp((double)eff.supportInterfaceDensity, 20.0, 100.0) / 100.0);
 
             if (tree) {
-                // Each support polygon is a branch cross-section; print its rings.
-                // Interface layers print dense rings to make a solid roof.
-                double ringStep = iface ? ifaceSpacing : lw;
+                // Each support polygon is a branch cross-section. Print two wall rings
+                // and sparse infill with supportDensity inside. Interface layers print
+                // dense rings to make a solid roof.
                 Feature rf = iface ? Feature::SupportInterface : Feature::Support;
+                double ringStep = iface ? ifaceSpacing : lw;
+                Paths2 treeInner;
                 for (const auto& loop : sup) {
                     Paths2 cur{loop};
-                    for (int ring = 0; ring < 24; ++ring) {
+                    const int rings = iface ? 24 : 1;
+                    for (int ring = 0; ring < rings; ++ring) {
                         if (cur.empty()) break;
                         emitPaths(b, cur, true, rf, (double)eff.supportSpeed);
                         cur = Polygons::offset(cur, -ringStep);
+                    }
+                    if (!iface && !cur.empty())
+                        treeInner.insert(treeInner.end(), cur.begin(), cur.end());
+                }
+                if (!iface && !treeInner.empty()) {
+                    treeInner = Polygons::unite(treeInner);
+                    double density = Math::clamp((double)eff.supportDensity, 2.0, 100.0);
+                    double spacing = lw / (density / 100.0);
+                    if (spacing <= lw + 1e-9) {
+                        Paths2 cur = treeInner;
+                        for (int ring = 0; ring < 24 && !cur.empty(); ++ring) {
+                            emitPaths(b, cur, true, Feature::Support, (double)eff.supportSpeed);
+                            cur = Polygons::offset(cur, -lw);
+                        }
+                    } else {
+                        Paths2 lines = lineSet(treeInner, spacing, i % 2 == 1 ? 90.0 : 0.0);
+                        emitPaths(b, lines, false, Feature::Support, (double)eff.supportSpeed);
                     }
                 }
             } else {

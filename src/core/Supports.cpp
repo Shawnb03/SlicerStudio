@@ -186,6 +186,10 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
 
     double tipR = std::max(0.2, (double)s.treeTipDiameter * 0.5);
     if (slim) tipR = std::max(0.15, tipR * 0.65);
+    // Tree branch diameter sets the thickest part of a branch near the bed. Branches
+    // grow from the tip radius down to this radius, limited by the branch angle.
+    double targetR = std::max(tipR, (double)s.treeBranchDiameter * 0.5);
+    if (slim) targetR = std::min(targetR, tipR * 1.2);
     double zGap = s.supportZGap;
     double xyGap = s.supportXYGap;
     double mergeDist = s.treeMergeDistance;
@@ -269,12 +273,20 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
 
     for (int i = n - 1; i >= 0; --i) {
         double dz = (i + 1 < n) ? (layerZ[i + 1] - layerZ[i]) : layerH[i];
+        if (dz <= 1e-9) dz = 0.05;
+        const double slopeStep = maxLean * dz;
+        // Search step for placing a branch. It must be smaller than the allowed lean per
+        // layer, or thin layers (for example 0.08 mm) find no valid position and the
+        // branch is dropped. Also used to grow a branch toward treeBranchDiameter.
+        const double placeStep = std::max(0.002, std::min(0.1, slopeStep * 0.75));
         std::vector<Branch> cur;
         cur.reserve(below.size());
         for (const auto& b : below) {
             Branch nb;
             nb.p = b.p;
-            nb.r = b.r;
+            // Grow the branch wall by at most the allowed lean per layer, so the tree
+            // itself never gets an overhang while it thickens toward the base.
+            nb.r = std::min(targetR, b.r + slopeStep);
             nb.id = b.id;
             nb.anchors.push_back({b.p, b.r});
             cur.push_back(std::move(nb));
@@ -331,6 +343,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         if (segmentHitsPaths(grown, cur[a].p, np) || segmentHitsPaths(grown, cur[b].p, np)) continue;
                         double nr = std::max(std::sqrt(wa + wb) * (slim ? 0.85 : 1.0),
                             std::max(cur[a].r, cur[b].r));
+                        nr = std::min(nr, targetR);
                         // The merged circle must still overlap both parent branches, or the
                         // branch would jump sideways and leave a gap between two layers.
                         if ((np - cur[a].p).length() > 0.85 * (nr + cur[a].r) ||
@@ -339,7 +352,6 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         // above, up to the allowed branch slope. If they are still too far
                         // apart, do not merge yet; a sudden wide cap would be an overhang
                         // on the tree support itself.
-                        const double slopeStep = maxLean * dz;
                         if (!supportsAbove(np, nr, cur[a].anchors, slopeStep) ||
                             !supportsAbove(np, nr, cur[b].anchors, slopeStep)) continue;
                         int keep = cur[a].id;
@@ -358,10 +370,8 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             }
         }
 
-        if (slim) {
-            // Slim trees stay thin: keep the radius near the tip size.
-            for (auto& br : cur) br.r = std::min(br.r, tipR * 1.2);
-        }
+        // Slim trees stay thin: keep the radius near the tip size.
+        for (auto& br : cur) br.r = std::min(br.r, targetR);
 
         // Keep the branch center outside the model gap. The output clip below still
         // trims any part of the round strand that comes within the XY gap.
@@ -376,10 +386,10 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             bool placed = false;
             if (!br.anchors.empty() && !belowSolid[i].empty() &&
                 Polygons::pointInPaths(belowSolid[i], br.p)) {
-                const double slopeStep = maxLean * dz;
+                const double escStep = std::max(0.002, std::min(0.04, slopeStep * 0.5));
                 Vec2 esc;
                 if (findEscapeDirection(belowSolid[i], grown, br.p, 80.0, esc)) {
-                    for (double step = slopeStep; step >= 0.04; step -= 0.04) {
+                    for (double step = slopeStep; step >= escStep - 1e-9; step -= escStep) {
                         Vec2 cand(br.p.x + esc.x * step, br.p.y + esc.y * step);
                         if (Polygons::pointInPaths(grown, cand)) continue;
                         if (segmentHitsPaths(grown, br.p, cand)) continue;
@@ -397,7 +407,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                 // keeps the XY gap to the model wall.
                 placed = true;
             } else if (findOutside(safe, pos, maxPush, 0.0) &&
-                       supportsAbove(pos, br.r, br.anchors, maxLean * dz)) {
+                       supportsAbove(pos, br.r, br.anchors, slopeStep)) {
                 placed = true;
             } else {
                 // The straight push broke continuity with the layer above. Look for the
@@ -405,12 +415,18 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                 // bends around the model instead of jumping sideways and leaving a
                 // support top that does not touch the object.
                 pos = br.p;
-                for (double d = 0.1; d <= maxPush + 1e-9 && !placed; d += 0.1) {
+                // A valid move is never farther than the radius growth plus the allowed
+                // lean of this layer. Limit the search to that so thin layers stay fast.
+                double maxMove = slopeStep;
+                for (const auto& a : br.anchors)
+                    maxMove = std::max(maxMove, slopeStep + br.r - a.second);
+                maxMove = std::min(maxMove, maxPush);
+                for (double d = placeStep; d <= maxMove + 1e-9 && !placed; d += placeStep) {
                     for (int k = 0; k < 24; ++k) {
                         double a = 2.0 * Math::PI * k / 24.0;
                         Vec2 q(br.p.x + d * std::cos(a), br.p.y + d * std::sin(a));
                         if (Polygons::pointInPaths(safe, q)) continue;
-                        if (!supportsAbove(q, br.r, br.anchors, maxLean * dz)) continue;
+                        if (!supportsAbove(q, br.r, br.anchors, slopeStep)) continue;
                         pos = q;
                         placed = true;
                         break;
@@ -420,7 +436,7 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             if (!placed) continue; // blocked: drop the branch cleanly instead of jumping
             pos.x = Math::clamp(pos.x, -bedHX, bedHX);
             pos.y = Math::clamp(pos.y, -bedHY, bedHY);
-            if (!supportsAbove(pos, br.r, br.anchors, maxLean * dz)) continue;
+            if (!supportsAbove(pos, br.r, br.anchors, slopeStep)) continue;
             br.p = pos;
             br.anchors.clear();
             kept.push_back(std::move(br));
@@ -470,6 +486,27 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             for (int j = i + 1; j < n; ++j) output[j].clear();
             break;
         }
+    }
+    // Remove pieces that start in mid-air. After clipping and slope trimming, a thin
+    // layer can leave a small sliver that has no overlap with the layer above it. A
+    // branch top is only valid when it holds a tip (a contact under the overhang).
+    for (int i = n - 1; i >= 0; --i) {
+        if (output[i].empty()) continue;
+        const bool hasTips = !tipsAt[i].empty();
+        Paths2 kept;
+        for (const auto& poly : output[i]) {
+            Paths2 one{poly};
+            bool connectedAbove = i + 1 < n && !output[i + 1].empty() &&
+                Polygons::pathsArea(Polygons::intersect(one, output[i + 1])) > 1e-3;
+            if (connectedAbove) { kept.push_back(poly); continue; }
+            if (!hasTips) continue;
+            bool holdsTip = false;
+            for (const auto& t : tipsAt[i]) {
+                if (Polygons::pointInPaths(one, t.p)) { holdsTip = true; break; }
+            }
+            if (holdsTip) kept.push_back(poly);
+        }
+        output[i] = std::move(kept);
     }
     return output;
 }
