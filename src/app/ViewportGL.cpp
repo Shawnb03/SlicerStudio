@@ -1317,11 +1317,15 @@ void Viewport::paintOverlay(QPainter& p, int w, int h) const {
 
     // Support paint marks and the brush cursor on the model or build plate.
     if (mode_ == ViewMode::Prepare && objects_) {
+        QFont pinFont = p.font();
+        pinFont.setPixelSize(9);
+        pinFont.setBold(true);
         for (const auto& o : *objects_) {
             if (o.supportPaints.empty()) continue;
             ss::Mat4 m = o.matrix();
             for (const auto& sp : o.supportPaints) {
                 const bool hasZ = sp.zs.size() == sp.points.size();
+                QPointF lastPin(-1e9, -1e9);
                 for (size_t i = 0; i < sp.points.size(); ++i) {
                     double z = (hasZ && sp.zs[i] >= -0.5) ? sp.zs[i] : 0.0;
                     ss::Vec3 wp = m.apply(ss::Vec3(sp.points[i].x, sp.points[i].y, z));
@@ -1333,10 +1337,31 @@ void Viewport::paintOverlay(QPainter& p, int w, int h) const {
                         double dx = s2.x() - s.x(), dy = s2.y() - s.y();
                         rpx = std::max(2.0, std::sqrt(dx * dx + dy * dy));
                     }
-                    QColor c = sp.blocker ? QColor(255, 90, 90, 110) : QColor(90, 230, 130, 110);
-                    p.setPen(QPen(c, 1.0));
-                    p.setBrush(QColor(c.red(), c.green(), c.blue(), 45));
+                    QColor c = sp.blocker ? QColor(255, 80, 80) : QColor(70, 235, 120);
+                    // Painted area on the model or bed.
+                    p.setPen(QPen(QColor(255, 255, 255, 200), 3.0));
+                    p.setBrush(Qt::NoBrush);
                     p.drawEllipse(s, rpx, rpx);
+                    p.setPen(QPen(c, 2.0));
+                    p.setBrush(QColor(c.red(), c.green(), c.blue(), 75));
+                    p.drawEllipse(s, rpx, rpx);
+                    // Pin marker above the point, spaced out along a stroke.
+                    double dxp = s.x() - lastPin.x(), dyp = s.y() - lastPin.y();
+                    if (lastPin.x() < -1e8 || std::sqrt(dxp * dxp + dyp * dyp) >= 18.0) {
+                        lastPin = s;
+                        QPointF top(s.x(), s.y() - 18.0);
+                        p.setPen(QPen(QColor(255, 255, 255, 230), 4.0));
+                        p.drawLine(s, top);
+                        p.setPen(QPen(c, 2.2));
+                        p.drawLine(s, top);
+                        QRectF badge(top.x() - 7.0, top.y() - 13.0, 14.0, 14.0);
+                        p.setPen(QPen(Qt::white, 1.8));
+                        p.setBrush(c);
+                        p.drawEllipse(badge);
+                        p.setFont(pinFont);
+                        p.setPen(Qt::white);
+                        p.drawText(badge, Qt::AlignCenter, sp.blocker ? QStringLiteral("X") : QStringLiteral("+"));
+                    }
                 }
             }
         }
