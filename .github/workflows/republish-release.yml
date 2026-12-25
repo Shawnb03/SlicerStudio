@@ -26,18 +26,19 @@ jobs:
           ls -l "$zip" "$exe"
           sha256sum "$zip" "$exe"
           gh release upload v0.2.1-cpp "$zip" "$exe" --clobber
-          python3 - <<'PY'
-import json, os, subprocess
-raw = subprocess.check_output(["gh", "api", "repos/Shawnb03/SlicerStudio/releases/496620990"]).decode()
-rel = json.loads(raw)
-b = rel.get("body") or ""
-bullet = "- Support paint shows a brush ring at the cursor on the model and build plate, draws existing paint marks, and support paint also works on the build plate."
-if bullet not in b:
-    b = bullet + "\n" + b
-payload = {
-    "body": b,
-    "target_commitish": "2ce02d256c48e13ed01cf756575f4869750159ce",
-}
-open("/tmp/payload.json", "w").write(json.dumps(payload))
-PY
+          cat > /tmp/update_release.py <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["gh", "api", "repos/Shawnb03/SlicerStudio/releases/496620990"]).decode()
+          rel = json.loads(raw)
+          b = rel.get("body") or ""
+          bullet = "- Support paint shows a brush ring at the cursor on the model and build plate, draws existing paint marks, and support paint also works on the build plate."
+          if bullet not in b:
+              b = bullet + "\n" + b
+          payload = {
+              "body": b,
+              "target_commitish": "2ce02d256c48e13ed01cf756575f4869750159ce",
+          }
+          open("/tmp/payload.json", "w").write(json.dumps(payload))
+          PY
+          python3 /tmp/update_release.py
           gh api -X PATCH repos/Shawnb03/SlicerStudio/releases/496620990 --input /tmp/payload.json --jq '.tag_name, .target_commitish, .html_url'
