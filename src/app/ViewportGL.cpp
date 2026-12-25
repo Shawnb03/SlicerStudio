@@ -48,6 +48,8 @@ struct VtxBatch {
     float width = 1.0f;
     bool depthTest = false;
     bool screenSpace = false;
+    // Marker for the cached completed-layers preview buffer (no vertices in v).
+    bool previewCache = false;
 };
 
 namespace {
@@ -183,7 +185,8 @@ void drawBatches(GL2Api& api, GLuint program, GLuint vbo, GLint uMVP,
 // existing buffer without any CPU-to-GPU copy.
 void drawBatchesCached(GL2Api& api, GLuint program, GLuint vbo, GLint uMVP,
     const std::vector<VtxBatch>& batches, const std::vector<GLsizei>& firsts,
-    const std::vector<Vtx>& packed, bool& uploadNeeded, const float mvp[16], float dpr) {
+    const std::vector<Vtx>& packed, bool& uploadNeeded, const float mvp[16], float dpr,
+    GLuint previewVbo, GLsizei previewCount) {
     static const float identity[16] = {
         1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1
     };
@@ -201,6 +204,19 @@ void drawBatchesCached(GL2Api& api, GLuint program, GLuint vbo, GLint uMVP,
     api.depthFunc(GL_LEQUAL);
     for (size_t i = 0; i < batches.size(); ++i) {
         const VtxBatch& b = batches[i];
+        if (b.previewCache) {
+            if (previewCount <= 0 || !previewVbo) continue;
+            api.bindBuffer(GL_ARRAY_BUFFER, previewVbo);
+            api.uniformMatrix4fv(uMVP, 1, GL_FALSE, mvp);
+            api.lineWidth(1.0f);
+            api.enable(GL_DEPTH_TEST);
+            api.depthMask(GL_TRUE);
+            api.vertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(Vtx), (const void*)offsetof(Vtx, x));
+            api.vertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(Vtx), (const void*)offsetof(Vtx, r));
+            api.drawArrays(GL_TRIANGLES, 0, previewCount);
+            api.bindBuffer(GL_ARRAY_BUFFER, vbo);
+            continue;
+        }
         if (b.v.empty()) continue;
         api.uniformMatrix4fv(uMVP, 1, GL_FALSE, b.screenSpace ? identity : mvp);
         float w = (float)(b.width * dpr);
@@ -233,6 +249,138 @@ int firstIndexOfLayer(const std::vector<ss::ToolMove>& moves, int layer) {
         else hi = mid;
     }
     return lo;
+}
+
+// One extrusion move becomes a round solid strand: a full circular/elliptical
+// cross-section across the line width and layer height, closed with end caps.
+void appendBead(VtxBatch& batch, const ss::SliceResult* preview, const ss::Settings& settings,
+    double ls, const ss::Vec3& fwd, const ss::ToolMove& mv, double bright) {
+    double dx = mv.to.x - mv.from.x;
+    double dy = mv.to.y - mv.from.y;
+    double len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-9) return;
+    ss::Vec3 side(-dy / len, dx / len, 0.0);
+    const double baseW = std::max(0.05, (double)settings.lineWidth);
+    const double outerW = (double)settings.outerWallWidth > 1e-6
+        ? (double)settings.outerWallWidth : baseW;
+    const double fallbackH = std::max(0.03, (double)settings.layerHeight);
+    double w = (mv.feature == ss::Feature::PerimeterOuter ? outerW : baseW) * ls;
+    w = std::max(0.05, std::min(w, 4.0));
+    double h = fallbackH;
+    double zTop = mv.to.z;
+    if (preview && mv.layer >= 0 && mv.layer < (int)preview->layers.size()) {
+        h = preview->layers[mv.layer].height;
+        zTop = preview->layers[mv.layer].z;
+    }
+    h = std::max(0.02, h);
+    // Round strands overlap their neighbors a little in X and Z. The overlap is
+    // large enough to close the corners between four neighboring strands, so the
+    // object stays sealed and you cannot see through between layers.
+    const double rx = w * 0.73;
+    const double rz = h * 0.73;
+    const double zc = zTop - h * 0.5;
+    const int N = 8;
+    ss::Vec3 aTop[N + 1], aBot[N + 1], bTop[N + 1], bBot[N + 1];
+    for (int k = 0; k <= N; ++k) {
+        double u = -1.0 + 2.0 * (double)k / (double)N;
+        double off = u * rx;
+        double prof = std::sqrt(std::max(0.0, 1.0 - u * u));
+        double zt = std::max(0.0, zc + rz * prof);
+        double zb = std::max(0.0, zc - rz * prof);
+        aTop[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zt);
+        aBot[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zb);
+        bTop[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zt);
+        bBot[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zb);
+    }
+    QColor c = Viewport::featureColor(mv.feature);
+    int r = c.red(), g = c.green(), b = c.blue();
+    const ss::Vec3 light = ss::Vec3(0.35, -0.55, 0.76).normalized();
+    auto addTri = [&](const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2) {
+        ss::Vec3 n = (p1 - p0).cross(p2 - p0);
+        double nl = n.length();
+        double shade = 0.55;
+        if (nl > 1e-12) {
+            n = n / nl;
+            shade = 0.52 + 0.48 * std::abs(n.dot(light));
+        }
+        shade *= bright;
+        pushTri(batch, p0, p1, p2,
+            std::min(255, (int)(r * shade)), std::min(255, (int)(g * shade)),
+            std::min(255, (int)(b * shade)));
+    };
+    auto addQuad = [&](const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
+        const ss::Vec3& p3) {
+        ss::Vec3 n = (p1 - p0).cross(p2 - p0);
+        double nl = n.length();
+        double shade = 0.55;
+        if (nl > 1e-12) {
+            n = n / nl;
+            shade = 0.52 + 0.48 * std::abs(n.dot(light));
+        }
+        shade *= bright;
+        int cr = std::min(255, (int)(r * shade));
+        int cg = std::min(255, (int)(g * shade));
+        int cb = std::min(255, (int)(b * shade));
+        pushTri(batch, p0, p1, p2, cr, cg, cb);
+        pushTri(batch, p0, p2, p3, cr, cg, cb);
+    };
+    (void)fwd;
+    for (int k = 0; k < N; ++k) {
+        addQuad(aTop[k], aTop[k + 1], bTop[k + 1], bTop[k]);
+        addQuad(aBot[k], bBot[k], bBot[k + 1], aBot[k + 1]);
+    }
+    // Round end caps, built as a fan from the center of each ellipse.
+    std::vector<ss::Vec3> ringA, ringB;
+    ringA.reserve(2 * N);
+    ringB.reserve(2 * N);
+    for (int k = 0; k <= N; ++k) {
+        ringA.push_back(aTop[k]);
+        ringB.push_back(bTop[k]);
+    }
+    for (int k = N - 1; k >= 1; --k) {
+        ringA.push_back(aBot[k]);
+        ringB.push_back(bBot[k]);
+    }
+    ss::Vec3 ca(mv.from.x, mv.from.y, std::max(0.0, zc));
+    ss::Vec3 cb(mv.to.x, mv.to.y, std::max(0.0, zc));
+    const int nr = (int)ringA.size();
+    for (int k = 0; k < nr; ++k) {
+        int kn = (k + 1) % nr;
+        addTri(ca, ringA[k], ringA[kn]);
+        addTri(cb, ringB[kn], ringB[k]);
+    }
+}
+
+// Builds the completed-layers preview geometry once. layerEnds[l] is the vertex count
+// after all moves of layers 0..l-1, so any layer range can be drawn from the cache.
+void buildPreviewLayerCache(const ss::SliceResult* preview, const ss::Settings& settings,
+    double scale, const ss::Vec3& fwd, const bool* featureVisible,
+    std::vector<Vtx>& packed, std::vector<GLsizei>& layerEnds) {
+    packed.clear();
+    layerEnds.clear();
+    if (!preview) return;
+    int nl = (int)preview->layers.size();
+    layerEnds.assign((size_t)nl + 1, 0);
+    const auto& moves = preview->moves;
+    VtxBatch batch;
+    batch.mode = GL_TRIANGLES;
+    batch.depthTest = true;
+    for (int l = 0; l < nl; ++l) {
+        int lo = firstIndexOfLayer(moves, l);
+        int hi = firstIndexOfLayer(moves, l + 1);
+        batch.v.clear();
+        for (int i = lo; i < hi; ++i) {
+            const ss::ToolMove& mv = moves[i];
+            if (mv.feature == ss::Feature::Travel) continue;
+            if (!featureVisible[(int)mv.feature]) continue;
+            if (mv.extrusion <= 0.0 && std::abs(mv.from.x - mv.to.x) < 1e-9 &&
+                std::abs(mv.from.y - mv.to.y) < 1e-9)
+                continue;
+            appendBead(batch, preview, settings, scale, fwd, mv, 1.0);
+        }
+        packed.insert(packed.end(), batch.v.begin(), batch.v.end());
+        layerEnds[(size_t)l + 1] = (GLsizei)packed.size();
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -412,12 +560,17 @@ struct Viewport::GLCtx {
     GL2Api api;
     GLuint program = 0;
     GLuint vbo = 0;
+    GLuint previewVbo = 0;
     GLint uMVP = -1;
     bool resources = false;
     std::vector<VtxBatch> batches;
     std::vector<Vtx> packed;
     std::vector<GLsizei> firsts;
     bool uploadNeeded = true;
+    // Completed-layers toolpath cache: built once per slice/visibility/scale change.
+    bool previewCacheDirty = true;
+    std::vector<GLsizei> previewLayerEnds;
+    GLsizei previewDrawCount = 0;
 };
 
 // Inner QOpenGLWidget that hosts the OpenGL 2.0 context on desktop platforms. Mouse and
@@ -471,6 +624,7 @@ Viewport::~Viewport() {
     if (glctx_ && glctx_->resources && glView_) {
         glView_->makeCurrent();
         if (glctx_->vbo) glctx_->api.deleteBuffers(1, &glctx_->vbo);
+        if (glctx_->previewVbo) glctx_->api.deleteBuffers(1, &glctx_->previewVbo);
         glView_->doneCurrent();
     }
 }
@@ -579,6 +733,7 @@ void Viewport::setPreview(const ss::SliceResult* result, const ss::Settings& set
     moveLimit_ = -1;
     lastLayerCount_ = result ? (int)result->layers.size() : -1;
     lastMoveCount_ = result ? (int)result->moves.size() : -1;
+    previewCacheDirty_ = true;
     markDirty();
 }
 
@@ -586,6 +741,7 @@ void Viewport::clearPreview() {
     preview_ = nullptr;
     currentLayer_ = -1;
     moveLimit_ = -1;
+    previewCacheDirty_ = true;
     markDirty();
 }
 
@@ -604,6 +760,7 @@ void Viewport::setLayerLineScale(double scale) {
     double s = ss::Math::clamp(scale, 0.4, 5.0);
     if (std::abs(layerLineScale_ - s) < 1e-9) return;
     layerLineScale_ = s;
+    previewCacheDirty_ = true;
     markDirty();
 }
 
@@ -612,6 +769,7 @@ void Viewport::setFeatureVisible(ss::Feature f, bool v) {
     if (i < 0 || i >= ss::FEATURE_COUNT) return;
     if (featureVisible_[i] == v) return;
     featureVisible_[i] = v;
+    previewCacheDirty_ = true;
     markDirty();
 }
 
@@ -703,7 +861,7 @@ void Viewport::computeViewProj(float out[16], double w, double h) const {
     }
 }
 
-void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
+void Viewport::buildBatches(std::vector<VtxBatch>& out, bool includeCompleted) const {
     out.clear();
     const double w = viewW_ > 0 ? viewW_ : (double)width();
     const double h = viewH_ > 0 ? viewH_ : (double)height();
@@ -922,116 +1080,23 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             return true;
         };
 
-        const ss::Vec3 light = ss::Vec3(0.35, -0.55, 0.76).normalized();
-        const double baseW = std::max(0.05, (double)previewSettings_.lineWidth);
-        const double outerW = (double)previewSettings_.outerWallWidth > 1e-6
-            ? (double)previewSettings_.outerWallWidth : baseW;
-        const double fallbackH = std::max(0.03, (double)previewSettings_.layerHeight);
-
-        auto addTri = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
-            double bright, int r, int g, int b) {
-            ss::Vec3 n = (p1 - p0).cross(p2 - p0);
-            double nl = n.length();
-            double shade = 0.55;
-            if (nl > 1e-12) {
-                n = n / nl;
-                shade = 0.52 + 0.48 * std::abs(n.dot(light));
+        // Completed layers below the current one (no travels). In the live viewport they
+        // come from a GPU cache built once per slice; offscreen rendering builds them here.
+        if (includeCompleted) {
+            for (int l = 0; l < lower; ++l) {
+                int lo = firstIndexOfLayer(moves, l);
+                int hi = firstIndexOfLayer(moves, l + 1);
+                for (int i = lo; i < hi; ++i) {
+                    const ss::ToolMove& mv = moves[i];
+                    if (mv.feature == ss::Feature::Travel) continue;
+                    if (!usable(mv)) continue;
+                    appendBead(bSolid, preview_, previewSettings_, layerLineScale_, fwd_, mv, 1.0);
+                }
             }
-            shade *= bright;
-            pushTri(batch, p0, p1, p2,
-                std::min(255, (int)(r * shade)), std::min(255, (int)(g * shade)),
-                std::min(255, (int)(b * shade)));
-        };
-        auto addQuad = [&](VtxBatch& batch, const ss::Vec3& p0, const ss::Vec3& p1, const ss::Vec3& p2,
-            const ss::Vec3& p3, double bright, int r, int g, int b) {
-            ss::Vec3 n = (p1 - p0).cross(p2 - p0);
-            double nl = n.length();
-            double shade = 0.55;
-            if (nl > 1e-12) {
-                n = n / nl;
-                shade = 0.52 + 0.48 * std::abs(n.dot(light));
-            }
-            shade *= bright;
-            int cr = std::min(255, (int)(r * shade));
-            int cg = std::min(255, (int)(g * shade));
-            int cb = std::min(255, (int)(b * shade));
-            pushTri(batch, p0, p1, p2, cr, cg, cb);
-            pushTri(batch, p0, p2, p3, cr, cg, cb);
-        };
-        // One extrusion move becomes a round solid strand: a full circular/elliptical
-        // cross-section across the line width and layer height, closed with end caps.
-        auto addBead = [&](VtxBatch& batch, const ss::ToolMove& mv, double bright) {
-            double dx = mv.to.x - mv.from.x;
-            double dy = mv.to.y - mv.from.y;
-            double len = std::sqrt(dx * dx + dy * dy);
-            if (len < 1e-9) return;
-            ss::Vec3 side(-dy / len, dx / len, 0.0);
-            double w = (mv.feature == ss::Feature::PerimeterOuter ? outerW : baseW) * (double)ls;
-            w = std::max(0.05, std::min(w, 4.0));
-            double h = fallbackH;
-            double zTop = mv.to.z;
-            if (mv.layer >= 0 && mv.layer < (int)preview_->layers.size()) {
-                h = preview_->layers[mv.layer].height;
-                zTop = preview_->layers[mv.layer].z;
-            }
-            h = std::max(0.02, h);
-            // Round strands overlap their neighbors a little in X and Z. The overlap is
-            // large enough to close the corners between four neighboring strands, so the
-            // object stays sealed and you cannot see through between layers.
-            const double rx = w * 0.73;
-            const double rz = h * 0.73;
-            const double zc = zTop - h * 0.5;
-            const int N = 8;
-            ss::Vec3 aTop[N + 1], aBot[N + 1], bTop[N + 1], bBot[N + 1];
-            for (int k = 0; k <= N; ++k) {
-                double u = -1.0 + 2.0 * (double)k / (double)N;
-                double off = u * rx;
-                double prof = std::sqrt(std::max(0.0, 1.0 - u * u));
-                double zt = std::max(0.0, zc + rz * prof);
-                double zb = std::max(0.0, zc - rz * prof);
-                aTop[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zt);
-                aBot[k] = ss::Vec3(mv.from.x + side.x * off, mv.from.y + side.y * off, zb);
-                bTop[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zt);
-                bBot[k] = ss::Vec3(mv.to.x + side.x * off, mv.to.y + side.y * off, zb);
-            }
-            int r, g, b;
-            colorOf(mv.feature, r, g, b);
-            for (int k = 0; k < N; ++k) {
-                addQuad(batch, aTop[k], aTop[k + 1], bTop[k + 1], bTop[k], bright, r, g, b);
-                addQuad(batch, aBot[k], bBot[k], bBot[k + 1], aBot[k + 1], bright, r, g, b);
-            }
-            // Round end caps, built as a fan from the center of each ellipse.
-            std::vector<ss::Vec3> ringA, ringB;
-            ringA.reserve(2 * N);
-            ringB.reserve(2 * N);
-            for (int k = 0; k <= N; ++k) {
-                ringA.push_back(aTop[k]);
-                ringB.push_back(bTop[k]);
-            }
-            for (int k = N - 1; k >= 1; --k) {
-                ringA.push_back(aBot[k]);
-                ringB.push_back(bBot[k]);
-            }
-            ss::Vec3 ca(mv.from.x, mv.from.y, std::max(0.0, zc));
-            ss::Vec3 cb(mv.to.x, mv.to.y, std::max(0.0, zc));
-            const int nr = (int)ringA.size();
-            for (int k = 0; k < nr; ++k) {
-                int kn = (k + 1) % nr;
-                addTri(batch, ca, ringA[k], ringA[kn], bright, r, g, b);
-                addTri(batch, cb, ringB[kn], ringB[k], bright, r, g, b);
-            }
-        };
-
-        // Completed layers below the current one (no travels).
-        for (int l = 0; l < lower; ++l) {
-            int lo = firstIndexOfLayer(moves, l);
-            int hi = firstIndexOfLayer(moves, l + 1);
-            for (int i = lo; i < hi; ++i) {
-                const ss::ToolMove& mv = moves[i];
-                if (mv.feature == ss::Feature::Travel) continue;
-                if (!usable(mv)) continue;
-                addBead(bSolid, mv, 1.0);
-            }
+        } else {
+            VtxBatch cacheMarker;
+            cacheMarker.previewCache = true;
+            out.push_back(std::move(cacheMarker));
         }
 
         // Current layer: travels first (dashed), then its extrusions highlighted on top.
@@ -1058,7 +1123,7 @@ void Viewport::buildBatches(std::vector<VtxBatch>& out) const {
             const ss::ToolMove& mv = moves[i];
             if (mv.feature == ss::Feature::Travel) continue;
             if (!usable(mv)) continue;
-            addBead(bEmph, mv, 1.14);
+            appendBead(bEmph, preview_, previewSettings_, layerLineScale_, fwd_, mv, 1.14);
         }
         if (!bSolid.v.empty()) out.push_back(std::move(bSolid));
         if (!bTravel.v.empty()) out.push_back(std::move(bTravel));
@@ -1120,17 +1185,49 @@ void Viewport::paintGLWidget() {
     viewH_ = height();
     updateCameraBasis();
 
+    if (previewCacheDirty_) {
+        glctx_->previewCacheDirty = true;
+        previewCacheDirty_ = false;
+    }
+    if (glctx_->previewCacheDirty) {
+        if (!glctx_->previewVbo) api.genBuffers(1, &glctx_->previewVbo);
+        std::vector<Vtx> cacheVerts;
+        buildPreviewLayerCache(preview_, previewSettings_, layerLineScale_, fwd_, featureVisible_,
+            cacheVerts, glctx_->previewLayerEnds);
+        if (glctx_->previewVbo) {
+            api.bindBuffer(GL_ARRAY_BUFFER, glctx_->previewVbo);
+            api.bufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(cacheVerts.size() * sizeof(Vtx)),
+                cacheVerts.empty() ? nullptr : cacheVerts.data(), GL_DYNAMIC_DRAW);
+            api.bindBuffer(GL_ARRAY_BUFFER, 0);
+        }
+        glctx_->previewCacheDirty = false;
+    }
+
     if (dirty_) {
-        buildBatches(glctx_->batches);
+        buildBatches(glctx_->batches, false);
         glctx_->packed.clear();
         glctx_->firsts.clear();
         for (const VtxBatch& b : glctx_->batches) {
+            if (b.previewCache) {
+                glctx_->firsts.push_back(0);
+                continue;
+            }
             glctx_->firsts.push_back((GLsizei)glctx_->packed.size());
             glctx_->packed.insert(glctx_->packed.end(), b.v.begin(), b.v.end());
         }
         glctx_->uploadNeeded = true;
         dirty_ = false;
     }
+
+    int completedLayers = 0;
+    if (preview_ && currentLayer_ >= 0) {
+        completedLayers = std::min(currentLayer_, (int)preview_->layers.size());
+    } else if (preview_) {
+        completedLayers = (int)preview_->layers.size();
+    }
+    glctx_->previewDrawCount = 0;
+    if (completedLayers > 0 && completedLayers < (int)glctx_->previewLayerEnds.size())
+        glctx_->previewDrawCount = glctx_->previewLayerEnds[(size_t)completedLayers];
 
     float mvp[16];
     computeViewProj(mvp, width(), height());
@@ -1144,7 +1241,8 @@ void Viewport::paintGLWidget() {
     api.depthMask(GL_TRUE);
     api.clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     drawBatchesCached(api, glctx_->program, glctx_->vbo, glctx_->uMVP, glctx_->batches,
-        glctx_->firsts, glctx_->packed, glctx_->uploadNeeded, mvp, (float)dpr);
+        glctx_->firsts, glctx_->packed, glctx_->uploadNeeded, mvp, (float)dpr,
+        glctx_->previewVbo, glctx_->previewDrawCount);
     p.endNativePainting();
     p.setRenderHint(QPainter::Antialiasing, true);
     paintOverlay(p, width(), height());

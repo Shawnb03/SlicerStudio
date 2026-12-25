@@ -110,7 +110,7 @@ private:
     bool pickPoint(const QPointF& pos, ss::Vec3& hit) const;
     bool pickObjectSurface(const QPointF& pos, int& index, ss::Vec3& hitPoint) const;
     void paintAt(const QPointF& pos);
-    void buildBatches(std::vector<VtxBatch>& out) const;
+    void buildBatches(std::vector<VtxBatch>& out, bool includeCompleted = true) const;
     void markDirty();
     // Requests a repaint of the GL widget (desktop) and of the fallback widget.
     void redraw();
@@ -167,6 +167,7 @@ private:
     double savedViewW_ = 0, savedViewH_ = 0;
 
     bool dirty_ = true;
+    bool previewCacheDirty_ = true;
     int batchesLayer_ = -1;
     int batchesLimit_ = -1;
     const ss::SliceResult* batchesPreview_ = nullptr;
