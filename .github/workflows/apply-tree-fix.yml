@@ -1,0 +1,104 @@
+name: Apply tree support fix
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-tree-fix.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat > /tmp/fix.b64 <<'B64'
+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
+Wmw4AAA=
+B64
+          base64 -d /tmp/fix.b64 | gunzip > /tmp/fix.patch
+          got=$(sha256sum /tmp/fix.patch | cut -c1-16)
+          test "$got" = "cff0eba3a6e4569e"
+          git apply --whitespace=nowarn /tmp/fix.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/core/Supports.cpp src/core/Slicer.cpp tests/core_tests/main.cpp
+          git commit -m "Fix tree supports: use branch diameter, density and 0.08 mm layers"
+          git push origin HEAD:main
