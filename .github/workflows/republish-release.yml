@@ -1,0 +1,32 @@
+name: Republish Windows release
+on:
+  push:
+    paths:
+      - .github/workflows/republish-release.yml
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download latest Windows build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SlicerStudio-windows-x64
+          run-id: 51697854266
+          repository: Shawnb03/SlicerStudio
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lR artifact
+          ZIP=$(find artifact -name 'SlicerStudio-0.2.0-win64-portable.zip' -print -quit)
+          EXE=$(find artifact -name 'SlicerStudio-0.2.0-win64-setup.exe' -print -quit)
+          test -n "$ZIP"
+          test -n "$EXE"
+          sha256sum "$ZIP" "$EXE"
+          gh release upload v0.2.1-cpp "$ZIP" "$EXE" --clobber --repo Shawnb03/SlicerStudio
