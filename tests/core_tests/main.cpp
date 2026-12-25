@@ -133,6 +133,17 @@ static Mesh makeLedgeOverhang() {
     return m;
 }
 
+// A box with a front recess: the ceiling inside the recess is an overhang above a
+// solid floor. A tree support must lean out through the opening to reach the bed.
+static Mesh makeRecessOverhang() {
+    Mesh m = makeBox(20, 15, 20, 0, 2.5, 0); // back body, y = -5..10
+    m.append(makeBox(20, 5, 6, 0, -7.5, 14)); // top front, z = 14..20
+    m.append(makeBox(20, 5, 5, 0, -7.5, 0));  // bottom front, z = 0..5
+    m.append(makeBox(6, 5, 9, -7, -7.5, 5));  // left jamb, x = -10..-4
+    m.append(makeBox(6, 5, 9, 7, -7.5, 5));   // right jamb, x = 4..10
+    return m;
+}
+
 static bool allTreeTopsAttached(const Mesh& mesh, const Settings& s, int& topCount) {
     topCount = 0;
     bool attached = true;
@@ -576,6 +587,18 @@ static void testSliceSupports() {
             int ledgeTops = 0;
             check(allTreeTopsAttached(makeLedgeOverhang(), ls, ledgeTops) && ledgeTops > 0,
                   "tree support tips stay under a narrow overhang ledge");
+        }
+        // Overhangs inside a recess on the object: the tree must lean out through the
+        // opening before it reaches the solid floor, then reach the bed.
+        {
+            Settings rs;
+            rs.supportEnabled = 1;
+            rs.supportType = 2;
+            rs.layerHeight = 0.24;
+            rs.firstLayerHeight = 0.24;
+            int recessTops = 0;
+            check(allTreeTopsAttached(makeRecessOverhang(), rs, recessTops) && recessTops > 0,
+                  "tree supports route out of a recess and attach to its ceiling overhang");
         }
 
         std::string g = GCodeWriter::writeGcode(r, s, "table.stl");

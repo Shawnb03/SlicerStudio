@@ -155,6 +155,27 @@ bool segmentHitsPaths(const Paths2& area, Vec2 a, Vec2 b) {
     return false;
 }
 
+// Finds the nearest direction from p that leaves the lower solid footprint while
+// staying in open air on the current layer. Used to steer a branch out of a recess
+// or around a lower block before it collides with it.
+bool findEscapeDirection(const Paths2& below, const Paths2& current, Vec2 p,
+    double maxDist, Vec2& outDir) {
+    if (below.empty()) return false;
+    for (double d = 0.5; d <= maxDist; d += 0.5) {
+        for (int k = 0; k < 32; ++k) {
+            double a = 2.0 * Math::PI * k / 32.0;
+            Vec2 dir(std::cos(a), std::sin(a));
+            Vec2 q(p.x + dir.x * d, p.y + dir.y * d);
+            if (Polygons::pointInPaths(below, q)) continue;
+            if (Polygons::pointInPaths(current, q)) continue;
+            if (segmentHitsPaths(current, p, q)) continue;
+            outDir = dir;
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     const std::vector<double>& layerZ, const std::vector<double>& layerH,
     const std::vector<Paths2>& contours, bool slim) {
@@ -178,6 +199,18 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
     std::vector<Paths2> grownAt((size_t)n);
     for (int i = 0; i < n; ++i)
         if (!contours[i].empty()) grownAt[i] = Polygons::offset(contours[i], xyGap);
+
+    // Footprint of all solid layers below each layer. If a branch sits inside this
+    // footprint, it will hit the model lower down, so it must lean out in time.
+    std::vector<Paths2> belowSolid((size_t)n);
+    Paths2 accumulated;
+    for (int i = 0; i < n; ++i) {
+        belowSolid[i] = accumulated;
+        if (!grownAt[i].empty()) {
+            accumulated.insert(accumulated.end(), grownAt[i].begin(), grownAt[i].end());
+            accumulated = Polygons::unite(accumulated);
+        }
+    }
 
     // Build tips: sample each overhang triangle at the local height of each sample.
     // Sloped undersides need tips at different layers across the face, not all at the
@@ -341,6 +374,22 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             double maxPush = 1.5 + maxLean * dz * 2.0 + maxR;
             Vec2 pos = br.p;
             bool placed = false;
+            if (!br.anchors.empty() && !belowSolid[i].empty() &&
+                Polygons::pointInPaths(belowSolid[i], br.p)) {
+                const double slopeStep = maxLean * dz;
+                Vec2 esc;
+                if (findEscapeDirection(belowSolid[i], grown, br.p, 80.0, esc)) {
+                    for (double step = slopeStep; step >= 0.04; step -= 0.04) {
+                        Vec2 cand(br.p.x + esc.x * step, br.p.y + esc.y * step);
+                        if (Polygons::pointInPaths(grown, cand)) continue;
+                        if (segmentHitsPaths(grown, br.p, cand)) continue;
+                        if (!supportsAbove(cand, br.r, br.anchors, slopeStep)) continue;
+                        br.p = cand;
+                        break;
+                    }
+                }
+            }
+            pos = br.p;
             if (br.anchors.empty()) {
                 // New tip: keep it exactly under its overhang sample. Pushing it out by
                 // the full branch radius can move it off a narrow ledge, leaving a
@@ -392,6 +441,17 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
             output[i] = Polygons::simplify(output[i], 0.02);
         }
     }
+    // Clipping against the object can cut a lower layer more than the layer above it
+    // (for example just above the top of a wall). Trim each layer to the allowed slope
+    // of the layer below so the tree itself never gets an overhang.
+    for (int i = 1; i < n; ++i) {
+        if (output[i].empty() || output[i - 1].empty()) continue;
+        double dz = layerZ[i] - layerZ[i - 1];
+        Paths2 allowed = Polygons::offset(output[i - 1], maxLean * dz + 0.02);
+        output[i] = Polygons::intersect(output[i], allowed);
+        if (!output[i].empty()) output[i] = Polygons::simplify(output[i], 0.02);
+    }
+
     // Guarantee that every piece of tree support is connected down to layer 0.
     // Remove any island that still has no overlap with the layer below it.
     for (int i = 1; i < n; ++i) {
