@@ -1,0 +1,43 @@
+name: Republish v0.2.1-cpp
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/republish-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build from passed run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run download 51708282225 -n SlicerStudio-windows-x64 -D downloaded
+          zip=$(find downloaded -name 'SlicerStudio-*-win64-portable.zip' | head -1)
+          exe=$(find downloaded -name 'SlicerStudio-*-win64-setup.exe' | head -1)
+          test -n "$zip"
+          test -n "$exe"
+          ls -l "$zip" "$exe"
+          sha256sum "$zip" "$exe"
+          gh release upload v0.2.1-cpp "$zip" "$exe" --clobber
+          python3 - <<'PY'
+import json, os, subprocess
+raw = subprocess.check_output(["gh", "api", "repos/Shawnb03/SlicerStudio/releases/496620990"]).decode()
+rel = json.loads(raw)
+b = rel.get("body") or ""
+bullet = "- Support paint shows a brush ring at the cursor on the model and build plate, draws existing paint marks, and support paint also works on the build plate."
+if bullet not in b:
+    b = bullet + "\n" + b
+payload = {
+    "body": b,
+    "target_commitish": "2ce02d256c48e13ed01cf756575f4869750159ce",
+}
+open("/tmp/payload.json", "w").write(json.dumps(payload))
+PY
+          gh api -X PATCH repos/Shawnb03/SlicerStudio/releases/496620990 --input /tmp/payload.json --jq '.tag_name, .target_commitish, .html_url'
