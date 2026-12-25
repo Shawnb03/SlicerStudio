@@ -518,6 +518,7 @@ static void testSliceSupports() {
                 Paths2 footprint = !slab.loops.empty() ? Polygons::unite(slab.loops) : Paths2();
                 double under = Polygons::pathsArea(Polygons::intersect(sup[top], footprint));
                 check(under > 1.0, "tree support top layer sits under the overhang footprint");
+                check(sup[top].size() >= 30, "tree supports place many tips across a large overhang");
                 if (!contours[top].empty()) {
                     Paths2 nearBand = Polygons::offset(contours[top], (double)ts.supportXYGap + 0.5);
                     double near = Polygons::pathsArea(Polygons::intersect(sup[top], nearBand));

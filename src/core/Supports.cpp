@@ -203,12 +203,30 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
         br.r = tipR;
         tipsAt[li].push_back(br);
     };
+    // Tip spacing across an overhang face. Large faces used to get only 7 tips, which
+    // left wide areas of the overhang without a tree. Sample the face on a grid too.
+    const double tipSpacing = std::max(4.0, 8.0 * tipR);
     for (const auto& o : oh) {
         addTip(o.centroid, o.cz);
         for (int k = 0; k < 3; ++k) {
             addTip(o.tri[k], o.v[k].z);
             Vec3 mid = (o.v[k] + o.v[(k + 1) % 3]) * 0.5;
             addTip(Vec2(mid.x, mid.y), mid.z);
+        }
+        double maxEdge = std::max((o.v[1] - o.v[0]).length(),
+            std::max((o.v[2] - o.v[1]).length(), (o.v[0] - o.v[2]).length()));
+        int n = (int)std::ceil(maxEdge / tipSpacing);
+        if (n >= 2) {
+            n = std::min(n, 60);
+            for (int a = 0; a <= n; ++a) {
+                for (int b = 0; b <= n - a; ++b) {
+                    double u = (double)a / (double)n;
+                    double v = (double)b / (double)n;
+                    double w = 1.0 - u - v;
+                    Vec3 p = o.v[0] * w + o.v[1] * u + o.v[2] * v;
+                    addTip(Vec2(p.x, p.y), p.z);
+                }
+            }
         }
     }
 
