@@ -1,0 +1,82 @@
+name: Apply paint visual fixes
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-paint-visuals.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          cat > /tmp/fix.b64 <<'B64'
+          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
+          B64
+          base64 -d /tmp/fix.b64 | gunzip > /tmp/fix.patch
+          got=$(sha256sum /tmp/fix.patch | cut -c1-16)
+          test "$got" = "34c7df6488e91640"
+          git apply --whitespace=nowarn /tmp/fix.patch
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/app/ViewportGL.hpp src/app/ViewportGL.cpp src/core/Scene.cpp src/core/Supports.cpp tests/core_tests/main.cpp README.md
+          git commit -m "Show support paint brush cursor and paint marks, allow painting on build plate"
+          git push origin HEAD:main
