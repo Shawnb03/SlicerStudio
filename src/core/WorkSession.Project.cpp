@@ -237,7 +237,12 @@ bool WorkSession::saveProject(const std::string& path) {
             json paints = json::array();
             for (const auto& sp : o.supportPaints) {
                 json pts = json::array();
-                for (const auto& p : sp.points) pts.push_back(json::array({p.x, p.y}));
+                const bool hasZ = sp.zs.size() == sp.points.size();
+                for (size_t i = 0; i < sp.points.size(); ++i) {
+                    const Vec2& p = sp.points[i];
+                    if (hasZ) pts.push_back(json::array({p.x, p.y, sp.zs[i]}));
+                    else pts.push_back(json::array({p.x, p.y}));
+                }
                 json po = json::object();
                 po["blocker"] = sp.blocker;
                 po["radius"] = sp.radius;
@@ -423,9 +428,12 @@ bool WorkSession::openProject(const std::string& path) {
                     sp.radius = dblField(pj, "radius", 2.5);
                     if (const json* pts = child(pj, "points"); pts && pts->is_array()) {
                         for (const auto& q : *pts) {
-                            if (q.is_array() && q.size() == 2)
+                            if (q.is_array() && (q.size() == 2 || q.size() == 3)) {
                                 sp.points.emplace_back(jsonNumber(q[0]), jsonNumber(q[1]));
+                                if (q.size() == 3) sp.zs.push_back(jsonNumber(q[2]));
+                            }
                         }
+                        if (sp.zs.size() != sp.points.size()) sp.zs.clear();
                     }
                     if (!sp.points.empty()) o.supportPaints.push_back(std::move(sp));
                 }

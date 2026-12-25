@@ -600,6 +600,21 @@ static void testSliceSupports() {
             check(allTreeTopsAttached(makeRecessOverhang(), rs, recessTops) && recessTops > 0,
                   "tree supports route out of a recess and attach to its ceiling overhang");
         }
+        // Curved overhang with many small triangles: dense tips must not merge into a
+        // circle that misses the tips and gets deleted.
+        {
+            Settings ds;
+            ds.supportEnabled = 1;
+            ds.supportType = 2;
+            ds.layerHeight = 0.24;
+            ds.firstLayerHeight = 0.24;
+            int sphereTops = 0;
+            Mesh sm = makeSphere(10, 24, 32, 8);
+            // makeSphere faces point inward; flip them so the lower half is an overhang.
+            for (auto& t : sm.triangles) std::swap(t.b, t.c);
+            check(allTreeTopsAttached(sm, ds, sphereTops) && sphereTops > 0,
+                  "tree supports attach to a dense curved overhang");
+        }
         // Fine layers (0.08 mm): the allowed lean per layer is very small. Branches
         // must still bend, merge and reach the build plate without overhangs.
         {
@@ -1141,6 +1156,27 @@ static void testModifiersAndPainting() {
         SliceResult r = Slicer::sliceMesh(sphere, s, nullptr, nullptr, nullptr, &paints);
         check(r.ok && hasFeature(r, Feature::Support), "paint-on support enforcer adds a support column");
         check(r.stats.byFeature[(int)Feature::Support].filamentMm > 0.0, "support enforcer extrudes filament");
+    }
+    // Manual support paint: adds a support column up to the painted surface height,
+    // even when automatic supports are off.
+    {
+        Mesh table = makeTable();
+        Settings s;
+        s.layerHeight = 0.3;
+        s.firstLayerHeight = 0.3;
+        s.supportEnabled = 0;
+        s.supportZGap = 0.2;
+        s.supportInterfaceLayers = 0;
+        PaintRegion manual;
+        manual.blocker = false;
+        manual.radius = 1.5;
+        manual.points.push_back(Vec2(15, 0));
+        manual.worldZ.push_back(16.0); // underside of the table slab
+        std::vector<PaintRegion> paints{manual};
+        SliceResult r = Slicer::sliceMesh(table, s, nullptr, nullptr, nullptr, &paints);
+        check(r.ok && hasFeature(r, Feature::Support), "manual support paint adds a column with automatic supports off");
+        check(r.stats.byFeature[(int)Feature::Support].filamentMm > 0.0,
+              "manual support paint extrudes filament");
     }
     // Paint-on support blocker: removes the automatic supports under the painted stroke.
     {

@@ -35,9 +35,12 @@ std::vector<PaintRegion> SceneObject::worldSupportPaints() const {
         PaintRegion pr;
         pr.blocker = sp.blocker;
         pr.radius = sp.radius;
-        for (const auto& p : sp.points) {
-            Vec3 w = m.apply(Vec3(p.x, p.y, 0));
+        const bool hasZ = sp.zs.size() == sp.points.size();
+        for (size_t i = 0; i < sp.points.size(); ++i) {
+            const Vec2& p = sp.points[i];
+            Vec3 w = m.apply(Vec3(p.x, p.y, hasZ ? sp.zs[i] : 0.0));
             pr.points.emplace_back(w.x, w.y);
+            if (hasZ) pr.worldZ.push_back(w.z);
         }
         list.push_back(std::move(pr));
     }

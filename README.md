@@ -153,7 +153,7 @@ the refreshed Windows screenshots (`f6674257`).
 | Feature | Where | Notes |
 | --- | --- | --- |
 | Overhang heatmap | View > Overhang Heatmap (or `--heatmap` with `--screenshot`) | Faces flatter than the overhang angle turn orange/red (redder = flatter). |
-| Paint support enforcer / blocker | Tools > Paint Support Enforcer / Blocker, then click or drag on the model | Enforcer: extra support column under the stroke. Blocker: removes supports under the stroke. `Esc` stops. |
+| Add / remove support (paint) | Tools > Add Support (Paint) / Remove Support (Paint), or the Add Support / Remove Support buttons in the right toolbar, then click or drag on the model | Add Support adds a support column from the bed up to the surface you paint. It also works when automatic supports are off. Remove Support deletes supports under the stroke. The brush width box sits below the buttons. `Esc` stops. |
 | Paint seam | Tools > Paint Seam, then click on the model | Outer wall seams move to the painted points. Tools > Clear Paint removes all paint of the selected model. |
 | Settings modifier | Mesh or Models context menu > Add Settings Modifier... | Pick an STL/OBJ/3MF volume. Settings checked in the editor apply only inside that volume. |
 | Support blocker / enforcer volume | Mesh or Models context menu | Uses a mesh volume as footprint. Remove with Remove Modifiers. |

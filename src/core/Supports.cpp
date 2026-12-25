@@ -344,6 +344,11 @@ std::vector<Paths2> generateTreeSupports(const Mesh& mesh, const Settings& s,
                         double nr = std::max(std::sqrt(wa + wb) * (slim ? 0.85 : 1.0),
                             std::max(cur[a].r, cur[b].r));
                         nr = std::min(nr, targetR);
+                        // The merged circle must cover both parent circles from this layer.
+                        // New tips have no anchors, and two tips close together must not
+                        // merge into a circle that misses both tips.
+                        if ((np - cur[a].p).length() + cur[a].r > nr + slopeStep + 1e-9 ||
+                            (np - cur[b].p).length() + cur[b].r > nr + slopeStep + 1e-9) continue;
                         // The merged circle must still overlap both parent branches, or the
                         // branch would jump sideways and leave a gap between two layers.
                         if ((np - cur[a].p).length() > 0.85 * (nr + cur[a].r) ||
@@ -615,15 +620,36 @@ std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vec
     const std::vector<double>& layerH, const std::vector<Paths2>& modelContours,
     const std::vector<ModifierVolume>* modifiers, const std::vector<PaintRegion>* paints) {
     int n = (int)layerZ.size();
-    std::vector<Paths2> empty(n);
-    if (!s.getBool("supportEnabled")) return empty;
+    std::vector<Paths2> output((size_t)n);
 
-    int type = supportTypeIndex(s);
-    std::vector<Paths2> output;
-    if (type == 4) output = generateFanSupports(mesh, s, layerZ, modelContours);
-    else if (type == 5) output = generateGussetSupports(mesh, s, layerZ, modelContours);
-    else if (isTree(s)) output = generateTreeSupports(mesh, s, layerZ, layerH, modelContours, type == 3);
-    else output = generateNormalSupports(mesh, s, layerZ, modelContours, type == 1);
+    // Automatic supports can be off while manual support enforcers or painted
+    // supports still add columns. If no manual enforcer exists, stop quickly.
+    const bool autoOn = s.getBool("supportEnabled");
+    if (!autoOn) {
+        bool anyEnforcer = false;
+        if (modifiers != nullptr)
+            for (const auto& m : *modifiers)
+                if (m.kind == ModifierKind::SupportEnforcer && !m.mesh.empty()) { anyEnforcer = true; break; }
+        if (!anyEnforcer && paints != nullptr)
+            for (const auto& p : *paints)
+                if (!p.blocker && !p.points.empty()) { anyEnforcer = true; break; }
+        if (!anyEnforcer) return output;
+    }
+    if (autoOn) {
+        int type = supportTypeIndex(s);
+        if (type == 4) output = generateFanSupports(mesh, s, layerZ, modelContours);
+        else if (type == 5) output = generateGussetSupports(mesh, s, layerZ, modelContours);
+        else if (isTree(s)) output = generateTreeSupports(mesh, s, layerZ, layerH, modelContours, type == 3);
+        else output = generateNormalSupports(mesh, s, layerZ, modelContours, type == 1);
+    }
+
+    // Object outline with a small gap, for clipping manual support columns. Manual
+    // supports bypass the automatic support X/Y gap so they still work when the gap
+    // is set very large.
+    std::vector<Paths2> clipAt((size_t)n);
+    for (int i = 0; i < n && i < (int)modelContours.size(); ++i)
+        if (!modelContours[i].empty()) clipAt[i] = Polygons::offset(modelContours[i], 0.05);
+    Paths2 bed{bedRect(s)};
 
     // Support enforcers from modifier volumes: full XY footprint from the bed up to the volume top.
     if (modifiers != nullptr) {
@@ -643,22 +669,33 @@ std::vector<Paths2> generate(const Mesh& mesh, const Settings& s, const std::vec
                 output[i].insert(output[i].end(), foot.begin(), foot.end());
         }
     }
-    // Painted enforcers: columns from the bed up to the lowest overhang above the painted point.
+    // Painted enforcers: support columns under the painted surface. A painted point
+    // carries the height of the surface it was painted on, so a column stops at that
+    // height. Older paint data without a height uses the lowest overhang above the point.
     if (paints != nullptr && !paints->empty()) {
         auto oh = collectOverhangTriangles(mesh, s);
         for (const auto& pr : *paints) {
             if (pr.blocker) continue;
-            for (const auto& pt : pr.points) {
+            const bool hasZ = pr.worldZ.size() == pr.points.size();
+            for (size_t k = 0; k < pr.points.size(); ++k) {
+                const Vec2& pt = pr.points[k];
                 double contactZ = std::numeric_limits<double>::max();
-                for (const auto& o : oh) {
-                    if (!pointInTriangleXY(o.tri, pt)) continue;
-                    double z = o.zMin;
-                    if (z < contactZ) contactZ = z;
+                if (hasZ) {
+                    contactZ = pr.worldZ[k];
+                } else {
+                    for (const auto& o : oh) {
+                        if (!pointInTriangleXY(o.tri, pt)) continue;
+                        if (o.zMin < contactZ) contactZ = o.zMin;
+                    }
                 }
                 if (contactZ == std::numeric_limits<double>::max()) continue;
                 Path2 circle = circlePath(pt, std::max(0.5, pr.radius));
-                for (int i = 0; i < n && layerZ[i] <= contactZ - (double)s.supportZGap + 1e-9; ++i)
-                    output[i].push_back(circle);
+                for (int i = 0; i < n && layerZ[i] <= contactZ - (double)s.supportZGap + 1e-9; ++i) {
+                    Paths2 one{circle};
+                    if (!clipAt[i].empty()) one = Polygons::difference(one, clipAt[i]);
+                    one = Polygons::intersect(one, bed);
+                    if (!one.empty()) output[i].insert(output[i].end(), one.begin(), one.end());
+                }
             }
         }
     }

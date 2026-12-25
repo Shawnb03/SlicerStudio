@@ -1330,7 +1330,9 @@ void Viewport::paintOverlay(QPainter& p, int w, int h) const {
                 sub = QStringLiteral("Measure: click two points on the model or bed.");
                 break;
             case ViewTool::PaintSupport:
-                sub = QStringLiteral("Paint support: click or drag on a model. Esc stops painting.");
+                sub = paintBlocker
+                    ? QStringLiteral("Remove support: click or drag on a model. Esc stops painting.")
+                    : QStringLiteral("Add support: click or drag on a surface to support. Esc stops painting.");
                 break;
             case ViewTool::PaintSeam:
                 sub = QStringLiteral("Paint seam: click the model where the outer wall seam should go. Esc stops painting.");
@@ -1562,7 +1564,10 @@ void Viewport::paintAt(const QPointF& pos) {
         }
         if (paintStroke_->points.empty() ||
             (paintStroke_->points.back() - p2).length() >= std::max(0.3, paintRadius * 0.35)) {
+            if (paintStroke_->zs.size() < paintStroke_->points.size())
+                paintStroke_->zs.resize(paintStroke_->points.size(), 0.0);
             paintStroke_->points.push_back(p2);
+            paintStroke_->zs.push_back(lp.z);
         } else {
             return;
         }

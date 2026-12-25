@@ -72,10 +72,6 @@ Settings effectiveForZ(const Settings& baseSettings, const std::vector<ZRangeOve
     return d.isEmpty() ? baseSettings : SettingsOps::applyDelta(baseSettings, d);
 }
 
-std::vector<Paths2> emptyPaths(int n) {
-    return std::vector<Paths2>((size_t)n);
-}
-
 // ---------------------------------------------------------------------------------------
 // Toolpath builder
 // ---------------------------------------------------------------------------------------
@@ -749,9 +745,8 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     }
 
     // Pass 2: supports (mesh, layer grid, modifier volumes and painted strokes).
-    std::vector<Paths2> supportPolys = baseSettings.getBool("supportEnabled")
-        ? Supports::generate(meshIn, baseSettings, layerZ, layerH, contours, modifiers, supportPaints)
-        : emptyPaths(n);
+    std::vector<Paths2> supportPolys = Supports::generate(meshIn, baseSettings, layerZ, layerH, contours,
+        modifiers, supportPaints);
     if (progress) progress(50, 100);
 
     // Settings modifier volumes (non-empty overrides) act on their own XY region of each layer.

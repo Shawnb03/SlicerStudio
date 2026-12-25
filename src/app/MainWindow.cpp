@@ -241,8 +241,8 @@ void MainWindow::buildMenus() {
     add(tools, QStringLiteral("Import Orca/Bambu/Prusa Profile..."), [this]() { onImportExternalProfile(); });
     add(tools, QStringLiteral("Extruders and Tools..."), [this]() { onExtruders(); });
     tools->addSeparator();
-    add(tools, QStringLiteral("Paint Support Enforcer"), [this]() { onPaintSupport(false); });
-    add(tools, QStringLiteral("Paint Support Blocker"), [this]() { onPaintSupport(true); });
+    add(tools, QStringLiteral("Add Support (Paint)"), [this]() { onPaintSupport(false); });
+    add(tools, QStringLiteral("Remove Support (Paint)"), [this]() { onPaintSupport(true); });
     add(tools, QStringLiteral("Paint Seam"), [this]() { onPaintSeam(); });
     QMenu* paintMat = tools->addMenu(QStringLiteral("Paint Material"));
     for (int t = 0; t < 16; ++t) {
@@ -656,6 +656,27 @@ QWidget* MainWindow::buildToolBar() {
             }
         });
     lay->addWidget(actMove_, 0, Qt::AlignHCenter);
+
+    lay->addWidget(makeToolButton(QStringLiteral("Add Support"), QStringLiteral("tree"),
+        QStringLiteral("Paint support to add: click or drag on the model under a surface. A support column is added below it."),
+        [this]() { onPaintSupport(false); }), 0, Qt::AlignHCenter);
+    lay->addWidget(makeToolButton(QStringLiteral("Remove Support"), QStringLiteral("delete"),
+        QStringLiteral("Paint support to remove: click or drag on the model. Supports under the stroke are removed."),
+        [this]() { onPaintSupport(true); }), 0, Qt::AlignHCenter);
+    {
+        QDoubleSpinBox* brush = new QDoubleSpinBox();
+        brush->setRange(1.0, 30.0);
+        brush->setSingleStep(0.5);
+        brush->setDecimals(1);
+        brush->setValue(5.0);
+        brush->setSuffix(QStringLiteral(" mm"));
+        brush->setFixedWidth(84);
+        brush->setToolTip(QStringLiteral("Support paint brush width."));
+        connect(brush, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+            if (viewport_) viewport_->paintRadius = std::max(0.5, v * 0.5);
+        });
+        lay->addWidget(brush, 0, Qt::AlignHCenter);
+    }
 
     lay->addWidget(makeToolButton(QStringLiteral("Scale"), QStringLiteral("scale"),
         QStringLiteral("Edit the scale in the Model Settings panel."), [this]() {
@@ -2474,8 +2495,8 @@ void MainWindow::onPaintSupport(bool blocker) {
     viewport_->paintBlocker = blocker;
     setTool(ssgui::ViewTool::PaintSupport);
     status(blocker
-        ? QStringLiteral("Paint support blocker: click or drag on the model. The supports under the stroke are removed. Press Esc or Select to stop.")
-        : QStringLiteral("Paint support enforcer: click or drag on the model. An extra support column is added under the stroke. Press Esc or Select to stop."));
+        ? QStringLiteral("Remove support: click or drag on the model where supports should be removed. Press Esc or Select to stop.")
+        : QStringLiteral("Add support: click or drag on the surface to support. A support column is added under the stroke. Press Esc or Select to stop."));
 }
 
 void MainWindow::onPaintSeam() {

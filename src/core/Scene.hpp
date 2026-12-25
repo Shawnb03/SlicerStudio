@@ -42,12 +42,18 @@ struct ModifierVolume {
     }
 };
 
-// A painted support stroke: a set of local XY points with a brush radius. Enforcer or blocker.
+// A painted support stroke: a set of local points with a brush radius and the local
+// Z height of the surface under each point. Enforcer (add) or blocker (remove).
 struct SupportPaint {
     bool blocker = false;
     double radius = 2.5;
     std::vector<Vec2> points;
-    SupportPaint clone() const { SupportPaint p; p.blocker = blocker; p.radius = radius; p.points = points; return p; }
+    std::vector<double> zs;
+    SupportPaint clone() const {
+        SupportPaint p;
+        p.blocker = blocker; p.radius = radius; p.points = points; p.zs = zs;
+        return p;
+    }
 };
 
 // A support paint stroke converted to world coordinates for the support generator.
@@ -55,6 +61,7 @@ struct PaintRegion {
     bool blocker = false;
     double radius = 2.5;
     std::vector<Vec2> points;
+    std::vector<double> worldZ;
 };
 
 // A painted multi-material stroke: tool index (0..15) and a stroke of XY points.
