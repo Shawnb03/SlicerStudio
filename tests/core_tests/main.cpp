@@ -383,6 +383,7 @@ static void testSliceCube() {
     check(hasFeature(r, Feature::Infill), "infill present");
     check(hasFeature(r, Feature::SolidInfill), "solid infill present");
     check(!hasFeature(r, Feature::Support), "no supports when disabled");
+    check(!hasFeature(r, Feature::Bridge), "no bridges on a plain cube");
     check(r.stats.filamentMm > 100.0, "filament used");
     check(r.stats.timeSeconds > 10.0, "time estimated");
 
@@ -839,7 +840,7 @@ static void testInfillAndOverrides() {
     const SettingDef* def = SettingsTable::find("layerHeight");
     check(def != nullptr && def->type == SettingType::Double, "setting definition lookup");
     check(SettingsTable::Defs.size() >= 50, "settings table has all fields");
-    check(SettingsTable::overrideKeys().size() == 62, "62 override keys");
+    check(SettingsTable::overrideKeys().size() == 64, "64 override keys");
 }
 
 static void testBrimAndFirstLayer() {
@@ -1802,6 +1803,61 @@ static void testSupportTypesAndProfileImport() {
     fs::remove_all(tmp, ec);
 }
 
+static void testBridgeSlicing() {
+    // Two towers joined by a bar: the underside of the bar is a real bridge over air.
+    Mesh model = makeBox(10, 10, 10, -15, 0, 0);
+    model.append(makeBox(10, 10, 10, 15, 0, 0));
+    model.append(makeBox(40, 10, 2, 0, 0, 10));
+    Settings s;
+    SliceResult r = Slicer::sliceMesh(model, s);
+    check(r.ok, "bridge model slices");
+    check(hasFeature(r, Feature::Bridge), "bridge moves are generated over air");
+    check(hasFeature(r, Feature::PerimeterOuter), "normal outer walls still present on the bridge model");
+    int bridgeMoves = 0, bridgeLayer = -1;
+    double maxBridgeSpeed = 0.0, bridgeFil = 0.0;
+    for (const auto& m : r.moves) {
+        if (m.feature != Feature::Bridge) continue;
+        ++bridgeMoves;
+        maxBridgeSpeed = std::max(maxBridgeSpeed, m.speed);
+        bridgeFil += std::max(0.0, m.extrusion);
+        if (m.layer > bridgeLayer) bridgeLayer = m.layer;
+    }
+    check(bridgeMoves >= 10, "bridge layer has bridge fill moves");
+    check(bridgeLayer >= 0 && r.layers[(size_t)bridgeLayer].z >= 10.0 && r.layers[(size_t)bridgeLayer].z <= 10.3,
+          "bridge moves are on the first layer of the bar (z just above 10 mm)");
+    check(maxBridgeSpeed <= (double)s.bridgeSpeed + 1e-6, "bridge moves respect the bridge speed");
+    check(bridgeFil > 5.0, "bridges extrude filament");
+
+    // The bridge speed setting controls the bridge moves, not the normal outer walls.
+    {
+        Settings b = s;
+        b.bridgeSpeed = 8.0;
+        SliceResult rb = Slicer::sliceMesh(model, b);
+        bool sawBridgeAt8 = false, sawOuterNot8 = false;
+        for (const auto& m : rb.moves) {
+            if (m.feature == Feature::Bridge && std::abs(m.speed - 8.0) < 1e-6) sawBridgeAt8 = true;
+            if (m.feature == Feature::PerimeterOuter && std::abs(m.speed - 8.0) > 1e-6) sawOuterNot8 = true;
+        }
+        check(sawBridgeAt8, "bridge speed setting is used by bridge moves");
+        check(sawOuterNot8, "bridge speed does not change the normal outer wall speed");
+    }
+
+    // Bridge flow scales the filament of the bridge moves only.
+    {
+        Settings f = s;
+        f.flowBridge = 0.5;
+        SliceResult rf = Slicer::sliceMesh(model, f);
+        double halfFil = 0.0;
+        for (const auto& m : rf.moves)
+            if (m.feature == Feature::Bridge) halfFil += std::max(0.0, m.extrusion);
+        check(bridgeFil > 1e-6 && std::abs(halfFil / bridgeFil - 0.5) < 0.05, "bridge flow scales bridge filament");
+    }
+
+    // G-code carries the Bridge type marker.
+    std::string g = GCodeWriter::writeGcode(r, s, "bridge.stl");
+    check(g.find(";TYPE:Bridge") != std::string::npos, "gcode has a Bridge type marker");
+}
+
 int main() {
     std::cout << "SlicerStudio core tests (" << Slicer::VERSION << ")" << std::endl;
     testLoaders();
@@ -1823,6 +1879,7 @@ int main() {
     testCalibrationAndEmboss();
     testMeshToolsAndExport();
     testSupportTypesAndProfileImport();
+    testBridgeSlicing();
     std::cout << g_checks << " checks, " << g_failures << " failures" << std::endl;
     return g_failures == 0 ? 0 : 1;
 }

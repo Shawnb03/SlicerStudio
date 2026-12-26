@@ -182,6 +182,8 @@ public:
     Ref flowSolidInfill{this, "flowSolidInfill"};
     Ref flowSupport{this, "flowSupport"};
     Ref flowSkirt{this, "flowSkirt"};
+    Ref bridgeSpeed{this, "bridgeSpeed"};
+    Ref flowBridge{this, "flowBridge"};
     Ref outerWallWidth{this, "outerWallWidth"};
     Ref supportFanAngle{this, "supportFanAngle"};
     Ref supportGussetAngle{this, "supportGussetAngle"};

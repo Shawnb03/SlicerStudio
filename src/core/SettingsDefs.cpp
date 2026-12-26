@@ -1,4 +1,4 @@
-// SlicerStudio - settings definitions (70 settings in 8 groups)
+// SlicerStudio - settings definitions (72 settings in 8 groups)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "Settings.hpp"
 
@@ -75,6 +75,7 @@ const std::vector<SettingDef> Defs = {
     D("outerPerimeterSpeed", 25.0, "Outer perimeter speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of the visible outer wall."),
     D("infillSpeed", 60.0, "Sparse infill speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of sparse infill."),
     D("solidInfillSpeed", 50.0, "Solid infill speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of solid infill."),
+    D("bridgeSpeed", 25.0, "Bridge speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of bridge lines printed over air between two supported parts."),
     D("supportSpeed", 35.0, "Support speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of support toolpaths."),
     D("skirtSpeed", 25.0, "Skirt speed", SettingGroup::Speed, SettingType::Double, 5.0, 300.0, 5.0, "mm/s", {}, "Speed of skirt and brim."),
     D("travelSpeed", 120.0, "Travel speed", SettingGroup::Speed, SettingType::Double, 20.0, 500.0, 10.0, "mm/s", {}, "Speed of non-printing moves."),
@@ -98,6 +99,7 @@ const std::vector<SettingDef> Defs = {
     D("flowSolidInfill", 1.0, "Solid infill flow", SettingGroup::Speed, SettingType::Double, 0.2, 2.0, 0.01, "x", {}, "Per-feature override: flow multiplier for solid infill and top/bottom layers."),
     D("flowSupport", 1.0, "Support flow", SettingGroup::Speed, SettingType::Double, 0.2, 2.0, 0.01, "x", {}, "Per-feature override: flow multiplier for support materials."),
     D("flowSkirt", 1.0, "Skirt and brim flow", SettingGroup::Speed, SettingType::Double, 0.2, 2.0, 0.01, "x", {}, "Per-feature override: flow multiplier for skirt and brim."),
+    D("flowBridge", 1.0, "Bridge flow", SettingGroup::Speed, SettingType::Double, 0.2, 2.0, 0.01, "x", {}, "Per-feature override: flow multiplier for bridge lines over air."),
     D("extruderCount", 1.0, "Extruder count", SettingGroup::Printer, SettingType::Int, 1.0, 16.0, 1.0, "", {}, "Number of active extruders/tools (1 to 16). Extra tools use the per-tool settings in Tools > Extruders and Tools..."),
     D("primeTowerEnabled", 0.0, "Prime tower", SettingGroup::Quality, SettingType::Bool, 0.0, 1.0, 1.0, "", {}, "Print a prime tower on multi-tool prints so each tool primes after a tool change."),
     D("primeTowerSize", 15.0, "Prime tower size", SettingGroup::Quality, SettingType::Double, 5.0, 40.0, 1.0, "mm", {}, "Side length of the prime tower square."),

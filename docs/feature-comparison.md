@@ -180,7 +180,7 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
 | Multiple build plates | Yes | Done | |
 | Organic supports | Tree organic / slim | Partial | Simplified branch growth and merging. |
 | Scarf seams, fuzzy skin, ironing, gap fill, thin walls | All present | Partial | Reduced implementations; no Arachne. |
-| Bridge settings, overhang speed | Bridge colour type only | Missing | No bridge flow or overhang slowdown. |
+| Bridge settings, overhang speed | Bridge detection: straight outer-wall spans over air and the part of the layer above air print as bridge fill at the Bridge speed and Bridge flow (`bridgeSpeed`, `flowBridge`), tagged Bridge | Partial | Whole-loop overhangs and curved overhangs are not bridges; no separate overhang slowdown. |
 | Multi-material painting / MMU / tool changer | — | Missing | |
 | SLA/resin mode | — | Missing | |
 
@@ -259,7 +259,7 @@ irregular-shape nesting). Models that cannot be placed stay on the bed with a st
    editor in the preview, per-feature overrides, text embossing, free-form cut plane,
    connectors, network printing, machine simulation, fan/gusset supports, 16-tool support,
    `.gcode.3mf` export, mesh reduction, Orca/Bambu/Prusa profile import, multi-material
-   painting, SLA mode, top-surface threshold, bridge flow, overhang slowdown.
+   painting, SLA mode, top-surface threshold, overhang slowdown (simple bridge over air is implemented).
 4. **Different layer heights on different models in one job** share one preview layer index.
 5. **Windows build and CI** are unverified until the first run on Windows/GitHub.
 6. **Duet output** uses generic RRF 3 commands only; no macros, pressure advance or upload.

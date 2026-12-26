@@ -161,6 +161,7 @@ the refreshed Windows screenshots (`f6674257`).
 | Seam control | Quality group: Seam position (Nearest, Aligned, Rear, Random) | Painted seam points override the setting. |
 | Ironing, fuzzy skin, scarf joints, gap fill, variable-width walls | Quality group | Reduced but real implementations; see limits in `docs/feature-comparison.md`. |
 | Support interface layers / roof | Support group: interface layers and density | Top N support layers that shrink relative to the layer above are printed denser. |
+| Bridge over air | Speed group: Bridge speed, Bridge flow | Straight outer-wall spans over air (between two supported parts) and the layer area above air are printed at bridge speed and bridge flow, tagged Bridge (blue in the preview, `;TYPE:Bridge` in G-code), like PrusaSlicer. |
 | Support types | Support group: Grid, Snug, Tree organic, Tree slim | Snug = solid columns with small XY gap; tree slim = thinner tips/branches and more lean. |
 | Infill patterns | Infill group: Rectilinear, Grid, Triangles, Concentric, Gyroid, Cubic, 3D honeycomb, Lightning, Adaptive cubic | Approximations for the newer patterns; see `docs/feature-comparison.md`. |
 | Multi-plate projects | Plate bar, Models > Move to Next Plate | Saved in the project file with each model's plate. |
@@ -181,7 +182,7 @@ the refreshed Windows screenshots (`f6674257`).
 
 ### Settings
 
-Process Settings has **8 setting groups and 70 settings**: Printer, Quality, Infill, Support,
+Process Settings has **8 setting groups and 72 settings**: Printer, Quality, Infill, Support,
 Speed, **Cooling**, Temperature, Retraction. The process editor has **3 tabs**:
 
 - **Settings**: the 8 setting groups listed above.

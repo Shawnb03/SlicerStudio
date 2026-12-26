@@ -73,6 +73,67 @@ Settings effectiveForZ(const Settings& baseSettings, const std::vector<ZRangeOve
 }
 
 // ---------------------------------------------------------------------------------------
+// Bridge detection
+// ---------------------------------------------------------------------------------------
+
+struct BridgeSegments {
+    std::vector<char> bridge; // one flag per segment of the closed loop
+    double longestChord = 0.0;
+    double angleDeg = 0.0;
+};
+
+// Finds straight closed-loop segments that cross air (the segment midpoint is not on the
+// supported outline below). A run of such segments that forms a straight chord between two
+// supported segments is a bridge. `ptsIn` is the closed loop (a repeated closing point is
+// allowed); `support` is the grown outline of the layer below.
+BridgeSegments detectBridgeSegments(const Path2& ptsIn, const Paths2& support, double minChord, double maxDeviation) {
+    BridgeSegments out;
+    Path2 P = ptsIn;
+    if (P.size() > 1 && (P.front() - P.back()).length() < 1e-9) P.pop_back();
+    const int m = (int)P.size();
+    if (m < 3) return out;
+    out.bridge.assign((size_t)m, 0);
+    std::vector<char> open((size_t)m, 0);
+    for (int k = 0; k < m; ++k) {
+        Vec2 a = P[(size_t)k], b = P[(size_t)((k + 1) % m)];
+        Vec2 mid = (a + b) * 0.5;
+        open[(size_t)k] = Polygons::pointInPaths(support, mid) ? 0 : 1;
+    }
+    int start = -1;
+    for (int k = 0; k < m; ++k)
+        if (!open[(size_t)k]) { start = k; break; }
+    if (start < 0) return out; // the whole loop is over air: an overhang, not a bridge
+    int k = 0;
+    while (k < m) {
+        if (!open[(size_t)((start + k) % m)]) { ++k; continue; }
+        int runLen = 0;
+        while (k < m && open[(size_t)((start + k) % m)]) { ++runLen; ++k; }
+        int a = (start + k - runLen) % m;
+        int b = (start + k - 1) % m;
+        Vec2 pa = P[(size_t)a];
+        Vec2 pb = P[(size_t)((b + 1) % m)];
+        double L = (pb - pa).length();
+        if (L < minChord) continue;
+        Vec2 dir = (pb - pa) / L;
+        bool straight = true;
+        for (int t = 0; t < runLen; ++t) {
+            Vec2 q = P[(size_t)((a + t) % m)];
+            if (std::abs((q - pa).cross(dir)) > maxDeviation) { straight = false; break; }
+        }
+        if (!straight) continue;
+        for (int t = 0; t < runLen; ++t) out.bridge[(size_t)((a + t) % m)] = 1;
+        if (L > out.longestChord) {
+            out.longestChord = L;
+            double ang = std::atan2(pb.y - pa.y, pb.x - pa.x) * 180.0 / Math::PI;
+            while (ang < 0.0) ang += 180.0;
+            while (ang >= 180.0) ang -= 180.0;
+            out.angleDeg = ang;
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------
 // Toolpath builder
 // ---------------------------------------------------------------------------------------
 
@@ -90,6 +151,9 @@ public:
     Vec2 lastSeam;
     bool hasSeam = false;
     int tool = 0;
+    // Grown outline of the layer below (set per layer). Outer-wall pieces whose midpoint is not
+    // on it cross air; straight runs become bridges.
+    const Paths2* bridgeSupport = nullptr;
     std::array<double, FEATURE_COUNT> featureTime{};
     std::array<double, FEATURE_COUNT> featureFilament{};
 
@@ -176,6 +240,7 @@ public:
             case Feature::SolidInfill: featureFlow = (double)s.flowSolidInfill; break;
             case Feature::Support: case Feature::SupportInterface: featureFlow = (double)s.flowSupport; break;
             case Feature::Skirt: case Feature::Brim: featureFlow = (double)s.flowSkirt; break;
+            case Feature::Bridge: featureFlow = (double)s.flowBridge; break;
             default: break;
         }
         flowFactor *= featureFlow;
@@ -210,6 +275,14 @@ public:
             pts = std::move(fuzzy);
         }
 
+        // Bridge runs: outer-wall pieces that span air between two supported parts print at
+        // the bridge speed with the bridge flow and are tagged as Bridge moves.
+        std::vector<char> bridgeSeg;
+        if (feature == Feature::PerimeterOuter && closed && bridgeSupport != nullptr && !bridgeSupport->empty()) {
+            BridgeSegments bs = detectBridgeSegments(pts, *bridgeSupport, std::max(2.0, w * 2.0), 0.15);
+            if (bs.longestChord > 0.0) bridgeSeg = std::move(bs.bridge);
+        }
+
         travelTo(pts[0]);
         double sp = featureSpeed(speed);
         double total = 0.0;
@@ -221,14 +294,16 @@ public:
         for (size_t i = 1; i < pts.size(); ++i) {
             double len = (pts[i] - pts[i - 1]).length();
             if (len < 1e-9) continue;
-            double flow = (double)s.extrusionMultiplier * flowFactor;
-            if (scarfLen > 1e-6) {
+            bool isBridge = (size_t)(i - 1) < bridgeSeg.size() && bridgeSeg[(size_t)(i - 1)] != 0;
+            double flow = (double)s.extrusionMultiplier * (isBridge ? (double)s.flowBridge : flowFactor);
+            if (scarfLen > 1e-6 && !isBridge) {
                 // Taper the flow at the start and at the end of the loop: the seam becomes a scarf ramp.
                 if (travelled < scarfLen) flow *= 0.25 + 0.75 * (travelled / scarfLen);
                 else if (total - travelled < scarfLen) flow *= 0.25 + 0.75 * ((total - travelled) / scarfLen);
             }
             double e = len * w * curLayerH / filamentArea * flow;
-            emitMove(Vec3(pts[i].x, pts[i].y, curLayerZ), sp, e, feature);
+            double segSp = isBridge ? featureSpeed((double)s.bridgeSpeed) : sp;
+            emitMove(Vec3(pts[i].x, pts[i].y, curLayerZ), segSp, e, isBridge ? Feature::Bridge : feature);
             travelled += len;
         }
         hasPos = true;
@@ -465,7 +540,8 @@ void emitSolidInfill(Builder& b, const Paths2& region, const Settings& eff, int 
 // Prints the perimeters and infill of one zone (the whole model, or the part of a layer that one
 // modifier volume covers). zs holds the settings that apply to the zone.
 void printZone(Builder& b, const Paths2& model, const Settings& zs, int layerIndex, int bottomLayers, int topLayers,
-    const Paths2& topSolid, const Paths2& exposedHere, const std::vector<Vec2>* seamPaints) {
+    const Paths2& topSolid, const Paths2& exposedHere, const std::vector<Vec2>* seamPaints,
+    const Paths2* bridgeHere = nullptr, double bridgeAngle = 0.0) {
     if (model.empty()) return;
     double lw = (double)zs.lineWidth;
     int per = (int)Math::clamp((double)zs.perimeters, 0.0, 20.0);
@@ -567,16 +643,28 @@ void printZone(Builder& b, const Paths2& model, const Settings& zs, int layerInd
         if (region.empty()) region = Polygons::offset(model, -std::max(0.0, (double)per - 0.5) * lw);
     }
     if (region.empty()) return;
+    // Bridge fill: the part of the layer above air prints as straight lines along the bridge
+    // direction at the bridge speed and flow (like PrusaSlicer), before the normal infill.
+    Paths2 bridgeFill;
+    if (bridgeHere != nullptr && !bridgeHere->empty()) {
+        bridgeFill = Polygons::intersect(region, *bridgeHere);
+        if (!bridgeFill.empty()) {
+            Paths2 bl = lineSet(bridgeFill, lw, bridgeAngle);
+            emitPaths(b, bl, false, Feature::Bridge, (double)zs.bridgeSpeed);
+        }
+    }
+    Paths2 fillRegion = bridgeFill.empty() ? region : Polygons::difference(region, bridgeFill);
+    if (fillRegion.empty()) return;
     Paths2 solidRegion;
     Paths2 sparseRegion;
     if (layerIndex < bottomLayers) {
-        solidRegion = region;
+        solidRegion = fillRegion;
     } else {
         if ((double)zs.infillDensity < 100.0 && topLayers > 0 && !topSolid.empty())
-            solidRegion = Polygons::intersect(region, topSolid);
-        if ((double)zs.infillDensity >= 100.0) solidRegion = region;
-        else if (!solidRegion.empty()) sparseRegion = Polygons::difference(region, solidRegion);
-        else sparseRegion = region;
+            solidRegion = Polygons::intersect(fillRegion, topSolid);
+        if ((double)zs.infillDensity >= 100.0) solidRegion = fillRegion;
+        else if (!solidRegion.empty()) sparseRegion = Polygons::difference(fillRegion, solidRegion);
+        else sparseRegion = fillRegion;
     }
     emitSolidInfill(b, solidRegion, zs, layerIndex);
 
@@ -783,6 +871,32 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
     int topLayers = (int)Math::clamp((double)baseSettings.solidTopLayers, 0.0, 30.0);
     int bottomLayers = (int)Math::clamp((double)baseSettings.solidBottomLayers, 0.0, 30.0);
 
+    // Bridge detection: for each layer above the first, find straight unsupported spans of the
+    // outer wall (outer wall over air between two supported parts). Such a span gives the
+    // bridge direction, and the part of the layer with no material below becomes bridge fill.
+    std::vector<Paths2> bridgeArea((size_t)n);
+    std::vector<double> bridgeAngle((size_t)n, 0.0);
+    {
+        double lwB = (double)baseSettings.lineWidth;
+        for (int i = 1; i < n; ++i) {
+            if (contours[i].empty() || contours[i - 1].empty()) continue;
+            Paths2 grown = Polygons::offset(contours[i - 1], lwB * 0.75 + 0.05);
+            if (grown.empty()) continue;
+            Paths2 outer = Polygons::offset(contours[i], -lwB * 0.5);
+            if (outer.empty()) outer = contours[i];
+            double bestChord = 0.0, bestAngle = 0.0;
+            for (const auto& lp : outer) {
+                BridgeSegments bs = detectBridgeSegments(lp, grown, std::max(2.0, lwB * 2.0), 0.15);
+                if (bs.longestChord > bestChord) { bestChord = bs.longestChord; bestAngle = bs.angleDeg; }
+            }
+            if (bestChord <= 0.0) continue;
+            Paths2 unsupported = Polygons::difference(contours[i], grown);
+            if (Polygons::pathsArea(unsupported) < 0.25) continue;
+            bridgeArea[(size_t)i] = std::move(unsupported);
+            bridgeAngle[(size_t)i] = bestAngle;
+        }
+    }
+
     // Support interface layers: the top N layers of every support area are dense roof layers.
     int interfaceLayers = (int)Math::clamp((double)baseSettings.supportInterfaceLayers, 0.0, 10.0);
     std::vector<bool> supportTop((size_t)n, false);
@@ -810,6 +924,10 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
         Paths2 model = contours[i];
         Paths2 sup = supportPolys[i];
         double lw = (double)eff.lineWidth;
+        Paths2 grownBelow;
+        if (i > 0 && !contours[i - 1].empty() && !contours[i].empty())
+            grownBelow = Polygons::offset(contours[i - 1], lw * 0.75 + 0.05);
+        b.bridgeSupport = grownBelow.empty() ? nullptr : &grownBelow;
 
         // Skirt + brim on the first layer.
         if (i == 0) {
@@ -848,7 +966,8 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
         }
         if (!model.empty()) {
             if (settingsMods.empty()) {
-                printZone(b, model, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld);
+                printZone(b, model, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld,
+                    &bridgeArea[(size_t)i], bridgeAngle[(size_t)i]);
             } else {
                 struct Zone { Paths2 region; Settings s; };
                 std::vector<Zone> zones;
@@ -863,12 +982,15 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
                     for (const auto& mpPath : mp) covered.push_back(mpPath);
                 }
                 if (zones.empty()) {
-                    printZone(b, model, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld);
+                    printZone(b, model, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld,
+                        &bridgeArea[(size_t)i], bridgeAngle[(size_t)i]);
                 } else {
                     covered = Polygons::unite(covered);
                     Paths2 rest = Polygons::difference(model, covered);
-                    if (!rest.empty()) printZone(b, rest, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld);
-                    for (const auto& z : zones) printZone(b, z.region, z.s, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld);
+                    if (!rest.empty()) printZone(b, rest, eff, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld,
+                        &bridgeArea[(size_t)i], bridgeAngle[(size_t)i]);
+                    for (const auto& z : zones) printZone(b, z.region, z.s, i, bottomLayers, topLayers, topSolid, exposed[i], seamPaintWorld,
+                        &bridgeArea[(size_t)i], bridgeAngle[(size_t)i]);
                 }
             }
         }
