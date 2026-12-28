@@ -26,33 +26,32 @@ jobs:
           old='    check(PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok, "PrusaSlicer adapter runs the fake console and parses G-code");'
           new='    bool fakeOk = PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok;\n    check(fakeOk, std::string("PrusaSlicer adapter runs the fake console and parses G-code") + " err=[" + err + "]");'
           assert old in s, 'pattern missing'
-          open(p,'w',encoding='utf-8',newline='\n').write(s.replace(old,new,1))
+          s=s.replace(old,new,1)
+          start=s.index('        f << "@echo off')
+          end=s.index('    }\n#else', start)
+          newblock = r'''        f << "@echo off\r\nsetlocal\r\nset \"out=\"\r\n"
+                       "echo start args=[%*] dp0=[%~dp0] > C:\\ssprobe\\trace.txt\r\n"
+                       "if exist \"%~dp0fixture.gcode\" (echo fixture=yes) else (echo fixture=no) >> C:\\ssprobe\\trace.txt\r\n"
+                       ":loop\r\nif \"%~1\"==\"\" goto done\r\n"
+                       "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\nshift\r\ngoto loop\r\n:done\r\n"
+                       "echo done out=[%out%] >> C:\\ssprobe\\trace.txt\r\n"
+                       "copy /Y \"%~dp0fixture.gcode\" \"%out%\" >> C:\\ssprobe\\trace.txt 2>&1\r\n"
+                       "echo copyrc=%errorlevel% >> C:\\ssprobe\\trace.txt\r\n"
+                       "if exist \"%out%\" (echo out_exists=yes) else (echo out_exists=no) >> C:\\ssprobe\\trace.txt\r\n"
+                       "exit /b 0\r\n";
+          '''
+          s=s[:start]+newblock+s[end:]
+          open(p,'w',encoding='utf-8',newline='\n').write(s)
           PY
           cmake -S . -B build-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
           cmake --build build-cpp --target SlicerStudioCoreTests --parallel
           ./build-cpp/SlicerStudioCoreTests.exe > coretests.log 2>&1 || true
           mkdir -p .debug
           { grep FAIL coretests.log || echo 'no FAIL lines'; } > .debug/fails.txt
-          python - <<'PY'
-          import subprocess, os
-          d = 'C:\\ssprobe'
-          os.makedirs(d, exist_ok=True)
-          open(os.path.join(d,'fixture.gcode'),'wb').write(b'G1 X1\n')
-          bat = '@echo off\r\nsetlocal\r\nset "out="\r\n:loop\r\nif "%~1"=="" goto done\r\nif /I "%~1"=="-o" set "out=%~2"\r\nshift\r\ngoto loop\r\n:done\r\ncopy /Y "%~dp0fixture.gcode" "%out%" >nul\r\nexit /b 0\r\n'
-          open(os.path.join(d,'fake-slicer.cmd'),'wb').write(bat.encode())
-          out = []
-          cmd = '"' + d + '\\fake-slicer.cmd" --export-gcode --load "' + d + '\\config.ini" -o "' + d + '\\out.gcode" "' + d + '\\model.stl" 2>&1'
-          variants = [('c-raw','cmd.exe /c ' + cmd), ('c-quoted','cmd.exe /c "' + cmd + '"'), ('ds-quoted','cmd.exe /d /s /c "' + cmd + '"'), ('ds-raw','cmd.exe /d /s /c ' + cmd)]
-          for label, line in variants:
-              try: os.remove(os.path.join(d,'out.gcode'))
-              except FileNotFoundError: pass
-              r = subprocess.run(line, capture_output=True, text=True)
-              out.append('%s rc=%s exists=%s stdout=%r stderr=%r' % (label, r.returncode, os.path.exists(os.path.join(d,'out.gcode')), r.stdout, r.stderr))
-          open('.debug/probe.txt','w').write('\n'.join(out) + '\n')
-          PY
+          cp /c/ssprobe/trace.txt .debug/trace.txt || echo 'no trace' > .debug/trace.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B tmp-log
-          git add -f .debug/fails.txt .debug/probe.txt
+          git add -f .debug/fails.txt .debug/trace.txt
           git commit -m "Debug core test failures"
           git push -f origin tmp-log
