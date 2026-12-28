@@ -44,7 +44,7 @@ std::string groupName(SettingGroup g) {
 
 const std::vector<std::string>& overrideKeys() {
     static const std::vector<std::string> keys = {
-        "layerHeight", "firstLayerHeight", "lineWidth", "perimeters", "solidTopLayers", "solidBottomLayers",
+        "layerHeight", "firstLayerHeight", "firstLayerFlow", "lineWidth", "perimeters", "solidTopLayers", "solidBottomLayers",
         "infillDensity", "infillPattern", "infillAngle", "supportEnabled", "supportType", "supportThresholdAngle",
         "supportDensity", "supportXYGap", "supportZGap", "supportSpeed", "outerPerimeterSpeed", "perimeterSpeed",
         "infillSpeed", "solidInfillSpeed", "bridgeSpeed", "skirtLoops", "skirtGap", "brimWidth", "extrusionMultiplier",
@@ -169,7 +169,7 @@ std::vector<Process> defaultProcesses() {
     Process balanced;
     balanced.name = "Balanced 0.20 mm";
     balanced.settings.layerHeight = 0.20;
-    balanced.settings.firstLayerHeight = 0.25;
+    balanced.settings.firstLayerHeight = 0.20;
     balanced.settings.perimeters = 2;
     balanced.settings.infillDensity = 20;
     balanced.settings.infillPattern = 0;

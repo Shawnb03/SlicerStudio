@@ -166,6 +166,7 @@ public:
     Ref retractSpeed{this, "retractSpeed"};
     Ref retractMinTravel{this, "retractMinTravel"};
     Ref extrusionMultiplier{this, "extrusionMultiplier"};
+    Ref firstLayerFlow{this, "firstLayerFlow"};
     Ref arachneWalls{this, "arachneWalls"};
     Ref arachneMinWidth{this, "arachneMinWidth"};
     Ref arachneMaxWidth{this, "arachneMaxWidth"};

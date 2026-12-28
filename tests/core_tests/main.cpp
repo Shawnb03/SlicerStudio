@@ -376,7 +376,26 @@ static void testSliceCube() {
     Settings s;
     SliceResult r = Slicer::sliceMesh(box, s);
     check(r.ok, "cube slices");
-    check(r.layers.size() == 50, "cube layer count (10 mm / 0.2 mm, first layer 0.25)");
+    check(r.layers.size() == 50, "cube layer count (10 mm / 0.2 mm layers, first layer 0.20)");
+    {
+        Settings defaults;
+        check(std::abs((double)defaults.firstLayerHeight - 0.2) < 1e-9, "default first layer height is 0.20 mm");
+        check(std::abs((double)defaults.firstLayerFlow - 1.0) < 1e-9, "default first layer flow is 1.0");
+    }
+    {
+        auto layer0Filament = [](const SliceResult& res) {
+            double sum = 0.0;
+            for (const auto& m : res.moves) if (m.layer == 0 && m.extrusion > 0.0) sum += m.extrusion;
+            return sum;
+        };
+        Settings f1;
+        f1.firstLayerFlow = 1.2;
+        SliceResult rf = Slicer::sliceMesh(box, f1);
+        double base = layer0Filament(r);
+        double boosted = layer0Filament(rf);
+        check(rf.ok && base > 0.0 && std::abs(boosted / base - 1.2) < 0.02,
+              "first layer flow scales first layer extrusion only");
+    }
     check(r.moves.size() > 100, "cube has moves");
     check(hasFeature(r, Feature::Skirt), "skirt present");
     check(hasFeature(r, Feature::PerimeterOuter), "outer perimeter present");
@@ -841,7 +860,7 @@ static void testInfillAndOverrides() {
     const SettingDef* def = SettingsTable::find("layerHeight");
     check(def != nullptr && def->type == SettingType::Double, "setting definition lookup");
     check(SettingsTable::Defs.size() >= 50, "settings table has all fields");
-    check(SettingsTable::overrideKeys().size() == 64, "64 override keys");
+    check(SettingsTable::overrideKeys().size() == 65, "65 override keys");
 }
 
 static void testBrimAndFirstLayer() {
@@ -1871,7 +1890,7 @@ static void setEnvVar(const char* name, const std::string& value) {
 static void testPrusaEngine() {
     check(SettingsTable::find("slicingEngine") != nullptr, "slicingEngine setting exists");
     check(std::abs(Settings().get("slicingEngine")) < 1e-9, "slicingEngine defaults to Built-in (0)");
-    check(SettingsTable::overrideKeys().size() == 64, "slicingEngine is not a Z-range override key");
+    check(SettingsTable::overrideKeys().size() == 65, "slicingEngine is not a Z-range override key");
 
     Settings s;
     s.layerHeight = 0.3; s.firstLayerHeight = 0.35; s.infillDensity = 15; s.infillPattern = 4;

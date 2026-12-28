@@ -296,6 +296,7 @@ public:
             if (len < 1e-9) continue;
             bool isBridge = (size_t)(i - 1) < bridgeSeg.size() && bridgeSeg[(size_t)(i - 1)] != 0;
             double flow = (double)s.extrusionMultiplier * (isBridge ? (double)s.flowBridge : flowFactor);
+            if (curLayer == 0) flow *= Math::clamp((double)s.firstLayerFlow, 0.1, 3.0);
             if (scarfLen > 1e-6 && !isBridge) {
                 // Taper the flow at the start and at the end of the loop: the seam becomes a scarf ramp.
                 if (travelled < scarfLen) flow *= 0.25 + 0.75 * (travelled / scarfLen);
