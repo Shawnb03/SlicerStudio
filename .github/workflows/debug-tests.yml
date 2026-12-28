@@ -31,13 +31,17 @@ jobs:
           end=s.index('    }\n#else', start)
           newblock = r'''        f << "@echo off\r\nsetlocal\r\nset \"out=\"\r\n"
                        "echo start args=[%*] dp0=[%~dp0] > C:\\ssprobe\\trace.txt\r\n"
-                       "if exist \"%~dp0fixture.gcode\" (echo fixture=yes) else (echo fixture=no) >> C:\\ssprobe\\trace.txt\r\n"
+                       "if exist \"%~dp0fixture.gcode\" (echo fixture=yes >> C:\\ssprobe\\trace.txt) else (echo fixture=no >> C:\\ssprobe\\trace.txt)\r\n"
+                       "dir /b \"%~dp0\" >> C:\\ssprobe\\trace.txt\r\n"
                        ":loop\r\nif \"%~1\"==\"\" goto done\r\n"
                        "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\nshift\r\ngoto loop\r\n:done\r\n"
                        "echo done out=[%out%] >> C:\\ssprobe\\trace.txt\r\n"
+                       "for %%F in (\"%out%\") do set \"outdir=%%~dpF\"\r\n"
+                       "if exist \"%outdir%\" (echo outdir=yes >> C:\\ssprobe\\trace.txt) else (echo outdir=no >> C:\\ssprobe\\trace.txt)\r\n"
+                       "dir /b \"%outdir%\" >> C:\\ssprobe\\trace.txt 2>&1\r\n"
                        "copy /Y \"%~dp0fixture.gcode\" \"%out%\" >> C:\\ssprobe\\trace.txt 2>&1\r\n"
                        "echo copyrc=%errorlevel% >> C:\\ssprobe\\trace.txt\r\n"
-                       "if exist \"%out%\" (echo out_exists=yes) else (echo out_exists=no) >> C:\\ssprobe\\trace.txt\r\n"
+                       "if exist \"%out%\" (echo out_exists=yes >> C:\\ssprobe\\trace.txt) else (echo out_exists=no >> C:\\ssprobe\\trace.txt)\r\n"
                        "exit /b 0\r\n";
           '''
           s=s[:start]+newblock+s[end:]
