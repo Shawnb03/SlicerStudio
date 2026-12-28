@@ -18,6 +18,7 @@
 #include <QAbstractSpinBox>
 #include <QAction>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -85,6 +86,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     resize(1500, 950);
     setMinimumSize(1120, 700);
 
+    // Restore the saved application configuration (processes and active process).
+    {
+        std::error_code ec;
+        const std::string cfg = ss::ProfileStore::configurationPath();
+        if (std::filesystem::exists(cfg, ec) && session_.loadConfig(cfg)) session_.modified = false;
+    }
+
     buildUi();
 
     playTimer_ = new QTimer(this);
@@ -102,6 +110,51 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
 MainWindow::~MainWindow() {
     if (playTimer_) playTimer_->stop();
+}
+
+void MainWindow::closeEvent(QCloseEvent* e) {
+    persistConfig();
+    QMainWindow::closeEvent(e);
+}
+
+void MainWindow::persistConfig() {
+    session_.saveConfig(ss::ProfileStore::configurationPath());
+}
+
+void MainWindow::onSaveConfigFile() {
+    QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save Configuration"),
+        qs(ss::ProfileStore::configurationPath()),
+        QStringLiteral("SlicerStudio Configuration (*.json);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!path.contains('.')) path += QStringLiteral(".json");
+    if (!session_.saveConfig(stds(path))) {
+        infoBox(this, QStringLiteral("Save Configuration"), qs(session_.lastError));
+        return;
+    }
+    status(QStringLiteral("Configuration saved to ") + path);
+}
+
+void MainWindow::onLoadConfigFile() {
+    QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Load Configuration"),
+        QString(), QStringLiteral("SlicerStudio Configuration (*.json);;All files (*)"));
+    if (path.isEmpty()) return;
+    if (!session_.loadConfig(stds(path))) {
+        infoBox(this, QStringLiteral("Load Configuration"),
+            QStringLiteral("The configuration file could not be read."));
+        return;
+    }
+    selected_ = -1;
+    viewport_->setSelected(-1);
+    undoStack_.clear();
+    redoStack_.clear();
+    refreshProcessesList();
+    refreshModelsList();
+    applyBedFromActiveProcess();
+    updateTransformPanel();
+    viewport_->refresh();
+    updateTitle();
+    invalidateSlice();
+    status(QStringLiteral("Configuration loaded from ") + path);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -234,6 +287,8 @@ void MainWindow::buildMenus() {
     QMenu* tools = mb->addMenu(QStringLiteral("Tools"));
     add(tools, QStringLiteral("Printer & Filament Settings..."), [this]() { onPrinterProfile(); });
     add(tools, QStringLiteral("Duet 3 6HC (SBC) Connection..."), [this]() { onDuet(); });
+    add(tools, QStringLiteral("Save Configuration File..."), [this]() { onSaveConfigFile(); });
+    add(tools, QStringLiteral("Load Configuration File..."), [this]() { onLoadConfigFile(); });
     tools->addSeparator();
     add(tools, QStringLiteral("Process Settings...\tCtrl+Shift+P"), [this]() { onEditProcess(); });
     add(tools, QStringLiteral("Z-Axis Contouring..."), [this]() { onEditZContour(); });
@@ -1545,6 +1600,7 @@ void MainWindow::onProcessRowChanged() {
     int row = processList_->currentRow();
     if (row < 0 || row >= (int)session_.processes.size() || row == session_.activeProcess) return;
     session_.activeProcess = row;
+    persistConfig();
     applyBedFromActiveProcess();
     invalidateSlice();
     status(QStringLiteral("Active process: ") + qs(session_.processes[row].name));
@@ -1556,6 +1612,7 @@ void MainWindow::onEditProcess() {
     pushUndo();
     session_.processes[session_.activeProcess] = dlg.result();
     session_.modified = true;
+    persistConfig();
     refreshProcessesList();
     refreshModelsList();
     applyBedFromActiveProcess();
@@ -1574,6 +1631,7 @@ void MainWindow::onAddProcess() {
     session_.processes.push_back(dlg.result());
     session_.activeProcess = (int)session_.processes.size() - 1;
     session_.modified = true;
+    persistConfig();
     refreshProcessesList();
     applyBedFromActiveProcess();
     invalidateSlice();
@@ -1587,6 +1645,7 @@ void MainWindow::onDuplicateProcess() {
     session_.processes.push_back(p);
     session_.activeProcess = (int)session_.processes.size() - 1;
     session_.modified = true;
+    persistConfig();
     refreshProcessesList();
     invalidateSlice();
     updateTitle();
@@ -1606,6 +1665,7 @@ void MainWindow::onRemoveProcess() {
     }
     session_.activeProcess = std::min(removed, (int)session_.processes.size() - 1);
     session_.modified = true;
+    persistConfig();
     refreshProcessesList();
     refreshModelsList();
     applyBedFromActiveProcess();
@@ -1620,6 +1680,7 @@ void MainWindow::onEditZContour() {
     ss::Settings s = dlg.result();
     session_.activeProcessObj().settings = s;
     session_.modified = true;
+    persistConfig();
     invalidateSlice();
     updateTitle();
     const ss::Process& p = session_.activeProcessObj();
@@ -1994,6 +2055,7 @@ void MainWindow::onImportExternalProfile() {
     }
     pushUndo();
     session_.applyPrinterProfile(prof);
+    persistConfig();
     refreshModelsList();
     applyBedFromActiveProcess();
     updateTransformPanel();
@@ -2072,6 +2134,7 @@ void MainWindow::onExtruders() {
     s.nozzleTemp = cellNum(0, 5, (double)s.nozzleTemp);
     s.nozzleTempFirstLayer = cellNum(0, 6, (double)s.nozzleTempFirstLayer);
     session_.modified = true;
+    persistConfig();
     invalidateSlice();
     updateTitle();
     status(QStringLiteral("%1 extruder(s)/tool(s) configured.").arg(count->value()));
@@ -2537,6 +2600,7 @@ void MainWindow::onPrinterProfile() {
     pushUndo();
     ss::PrinterProfile prof = dlg.profile();
     session_.applyPrinterProfile(prof);
+    persistConfig();
     refreshModelsList();
     applyBedFromActiveProcess();
     updateTransformPanel();

@@ -182,7 +182,7 @@ the refreshed Windows screenshots (`f6674257`).
 
 ### Settings
 
-Process Settings has **8 setting groups and 72 settings**: Printer, Quality, Infill, Support,
+Process Settings has **8 setting groups and 73 settings**: Printer, Quality, Infill, Support,
 Speed, **Cooling**, Temperature, Retraction. The process editor has **3 tabs**:
 
 - **Settings**: the 8 setting groups listed above.
@@ -195,6 +195,14 @@ Speed, **Cooling**, Temperature, Retraction. The process editor has **3 tabs**:
 The process editor also has quick **Layer height** and **First layer height** inputs next to
 the process name. They stay in sync with the Quality group. See `src/core/SettingsDefs.cpp`
 for key names, ranges and defaults.
+
+**Slicing engine** (per process): the process editor has an **Engine** choice next to the
+process name, and Printer group has **Slicing engine**: **Built-in** (the SlicerStudio engine,
+default) or **PrusaSlicer**. PrusaSlicer runs `prusa-slicer-console.exe` with an INI file built
+from the process settings and parses its G-code back for the preview. SlicerStudio looks for
+the tool at the path in the `SLICERSTUDIO_PRUSA_CONSOLE` environment variable, then in the
+`prusa` folder next to the exe. Build the tool with `scripts/build-prusaslicer.ps1`
+(pinned tag `version_2.9.8`). CLI: `--engine builtin|prusa`.
 
 **Printer defaults** (Printer group): bed 370 x 250 x 270 mm, nozzle 0.4 mm, filament 1.75 mm,
 G-code flavour **Duet RRF 3** (RepRapFirmware 3 on the Duet 3 6HC in SBC mode). Other
@@ -211,6 +219,15 @@ G-code never sends `M106`; it sends only `M107` (fan off).
   **Save Profile** writes JSON to `%APPDATA%\SlicerStudio\profiles` (on Linux/macOS:
   `~/.config/SlicerStudio/profiles`), **Load** lists and applies saved profiles, **OK**
   applies the profile to the active process.
+- **Configuration file**: SlicerStudio saves its configuration (all processes and the active
+  process) to `%APPDATA%\SlicerStudio\config.json` (on Linux/macOS:
+  `~/.config/SlicerStudio/config.json`). It loads this file at start and saves it again
+  after process changes and on exit. The installer and the uninstaller do not touch this
+  folder, so the configuration stays when you install a newer version or reinstall.
+  **Tools > Save Configuration File...** and **Load Configuration File...** copy the
+  configuration to or from any file. The `SLICERSTUDIO_CONFIG` environment variable
+  overrides the configuration file path. Printer profiles stay in the `profiles` folder next
+  to it.
 - **Z-Contour dialog**: automatic mode or manual `(Z, layer height)` profile.
 - **Object Settings** (per model): override any of **42 keys** for that model only.
 

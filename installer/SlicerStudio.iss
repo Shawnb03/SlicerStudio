@@ -1,6 +1,8 @@
 ; SlicerStudio installer script for Inno Setup 6
 ; Build after the portable folder exists:
 ;   ISCC.exe installer\SlicerStudio.iss
+; User configuration (processes, printer profiles) is stored in %APPDATA%\SlicerStudio.
+; This folder is not part of the install, so an upgrade or uninstall keeps it.
 ; Expects dist\SlicerStudio-win64-portable\ (assembly is done by scripts\build-windows.ps1 -Package
 ; or the GitHub Actions workflow, both of which build the C++ app with CMake + Qt 6 and deploy it with:
 ;   windeployqt --release dist\SlicerStudio-win64-portable\SlicerStudio.exe).

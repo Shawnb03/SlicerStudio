@@ -52,6 +52,8 @@ struct SliceResult {
     std::vector<std::string> warnings;
     std::vector<Feature> featureOrder;
     Settings used;
+    // Raw G-code from an external engine (PrusaSlicer). Empty for the built-in engine.
+    std::string gcode;
 };
 
 namespace Supports {

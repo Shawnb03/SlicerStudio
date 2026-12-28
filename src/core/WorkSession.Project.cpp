@@ -106,6 +106,106 @@ Vec3 vecFromJson(const json* n, Vec3 def) {
     return def;
 }
 
+json processToJson(const Process& p) {
+    json po = json::object();
+    po["name"] = p.name;
+    json so = json::object();
+    for (const auto& def : SettingsTable::Defs) so[def.key] = p.settings.get(def.key);
+    po["settings"] = so;
+    json prof = json::array();
+    for (const auto& v : p.settings.zContourProfile) prof.push_back(json::array({v.x, v.y}));
+    po["zContourProfile"] = prof;
+    json exs = json::array();
+    for (const auto& e : p.settings.extruders) {
+        json eo = json::object();
+        eo["material"] = e.material;
+        eo["color"] = e.color;
+        eo["nozzle"] = e.nozzle;
+        eo["filamentDiameter"] = e.filamentDiameter;
+        eo["filamentDensity"] = e.filamentDensity;
+        eo["nozzleTemp"] = e.nozzleTemp;
+        eo["nozzleTempFirstLayer"] = e.nozzleTempFirstLayer;
+        exs.push_back(eo);
+    }
+    po["extruders"] = exs;
+    json ranges = json::array();
+    for (const auto& r : p.zRanges) {
+        json ro = json::object();
+        ro["startZ"] = r.startZ;
+        ro["endZ"] = r.endZ;
+        ro["values"] = deltaToJson(r.values);
+        ranges.push_back(ro);
+    }
+    po["zRanges"] = ranges;
+    json sc = json::object();
+    sc["start"] = p.scripts.start;
+    sc["layerChange"] = p.scripts.layerChange;
+    sc["retraction"] = p.scripts.retraction;
+    sc["toolChange"] = p.scripts.toolChange;
+    sc["processChange"] = p.scripts.processChange;
+    sc["end"] = p.scripts.end;
+    sc["postProcess"] = p.scripts.postProcess;
+    po["scripts"] = sc;
+    return po;
+}
+
+Process processFromJson(const json& pn) {
+    Process p;
+    p.name = strField(pn, "name", "Process");
+    if (const json* so = child(pn, "settings"); so && so->is_object()) {
+        for (auto it = so->begin(); it != so->end(); ++it) {
+            if (SettingsTable::find(it.key()) == nullptr || it.value().is_null()) continue;
+            if (it.value().is_number()) p.settings.set(it.key(), it.value().get<double>());
+        }
+    }
+    if (const json* prof = child(pn, "zContourProfile"); prof && prof->is_array()) {
+        std::vector<Vec2> list;
+        for (const auto& pv : *prof) {
+            if (pv.is_array() && pv.size() == 2)
+                list.emplace_back(jsonNumber(pv[0]), jsonNumber(pv[1]));
+        }
+        p.settings.zContourProfile = list;
+    }
+    if (const json* exs = child(pn, "extruders"); exs && exs->is_array()) {
+        std::vector<Extruder> list;
+        for (const auto& en : *exs) {
+            if (!en.is_object()) continue;
+            Extruder e;
+            e.material = strField(en, "material", e.material);
+            e.color = strField(en, "color", e.color);
+            e.nozzle = dblField(en, "nozzle", e.nozzle);
+            e.filamentDiameter = dblField(en, "filamentDiameter", e.filamentDiameter);
+            e.filamentDensity = dblField(en, "filamentDensity", e.filamentDensity);
+            e.nozzleTemp = dblField(en, "nozzleTemp", e.nozzleTemp);
+            e.nozzleTempFirstLayer = dblField(en, "nozzleTempFirstLayer", e.nozzleTempFirstLayer);
+            list.push_back(e);
+        }
+        if (list.size() > 16) list.resize(16);
+        while (list.size() < 16) list.push_back(Extruder());
+        p.settings.extruders = list;
+    }
+    if (const json* ranges = child(pn, "zRanges"); ranges && ranges->is_array()) {
+        for (const auto& rn : *ranges) {
+            if (!rn.is_object()) continue;
+            ZRangeOverride r;
+            r.startZ = dblField(rn, "startZ", 0.0);
+            r.endZ = dblField(rn, "endZ", 0.0);
+            r.values = deltaFromJson(child(rn, "values"));
+            p.zRanges.push_back(r);
+        }
+    }
+    if (const json* sc = child(pn, "scripts"); sc && sc->is_object()) {
+        p.scripts.start = strField(*sc, "start", "");
+        p.scripts.layerChange = strField(*sc, "layerChange", "");
+        p.scripts.retraction = strField(*sc, "retraction", "");
+        p.scripts.toolChange = strField(*sc, "toolChange", "");
+        p.scripts.processChange = strField(*sc, "processChange", "");
+        p.scripts.end = strField(*sc, "end", "");
+        p.scripts.postProcess = strField(*sc, "postProcess", "");
+    }
+    return p;
+}
+
 std::string resolveRelative(const std::filesystem::path& dir, const std::string& file) {
     std::filesystem::path p(file);
     if (p.is_absolute()) return p.string();
@@ -134,48 +234,7 @@ bool WorkSession::saveProject(const std::string& path) {
         root["activePlate"] = activePlate;
 
         json procs = json::array();
-        for (const auto& p : processes) {
-            json po = json::object();
-            po["name"] = p.name;
-            json so = json::object();
-            for (const auto& def : SettingsTable::Defs) so[def.key] = p.settings.get(def.key);
-            po["settings"] = so;
-            json prof = json::array();
-            for (const auto& v : p.settings.zContourProfile) prof.push_back(json::array({v.x, v.y}));
-            po["zContourProfile"] = prof;
-            json exs = json::array();
-            for (const auto& e : p.settings.extruders) {
-                json eo = json::object();
-                eo["material"] = e.material;
-                eo["color"] = e.color;
-                eo["nozzle"] = e.nozzle;
-                eo["filamentDiameter"] = e.filamentDiameter;
-                eo["filamentDensity"] = e.filamentDensity;
-                eo["nozzleTemp"] = e.nozzleTemp;
-                eo["nozzleTempFirstLayer"] = e.nozzleTempFirstLayer;
-                exs.push_back(eo);
-            }
-            po["extruders"] = exs;
-            json ranges = json::array();
-            for (const auto& r : p.zRanges) {
-                json ro = json::object();
-                ro["startZ"] = r.startZ;
-                ro["endZ"] = r.endZ;
-                ro["values"] = deltaToJson(r.values);
-                ranges.push_back(ro);
-            }
-            po["zRanges"] = ranges;
-            json sc = json::object();
-            sc["start"] = p.scripts.start;
-            sc["layerChange"] = p.scripts.layerChange;
-            sc["retraction"] = p.scripts.retraction;
-            sc["toolChange"] = p.scripts.toolChange;
-            sc["processChange"] = p.scripts.processChange;
-            sc["end"] = p.scripts.end;
-            sc["postProcess"] = p.scripts.postProcess;
-            po["scripts"] = sc;
-            procs.push_back(po);
-        }
+        for (const auto& p : processes) procs.push_back(processToJson(p));
         root["processes"] = procs;
 
         json objs = json::array();
@@ -307,60 +366,7 @@ bool WorkSession::openProject(const std::string& path) {
     if (const json* pa = child(root, "processes"); pa && pa->is_array()) {
         for (const auto& pn : *pa) {
             if (!pn.is_object()) continue;
-            Process p;
-            p.name = strField(pn, "name", "Process");
-            if (const json* so = child(pn, "settings"); so && so->is_object()) {
-                for (auto it = so->begin(); it != so->end(); ++it) {
-                    if (SettingsTable::find(it.key()) == nullptr || it.value().is_null()) continue;
-                    if (it.value().is_number()) p.settings.set(it.key(), it.value().get<double>());
-                }
-            }
-            if (const json* prof = child(pn, "zContourProfile"); prof && prof->is_array()) {
-                std::vector<Vec2> list;
-                for (const auto& pv : *prof) {
-                    if (pv.is_array() && pv.size() == 2)
-                        list.emplace_back(jsonNumber(pv[0]), jsonNumber(pv[1]));
-                }
-                p.settings.zContourProfile = list;
-            }
-            if (const json* exs = child(pn, "extruders"); exs && exs->is_array()) {
-                std::vector<Extruder> list;
-                for (const auto& en : *exs) {
-                    if (!en.is_object()) continue;
-                    Extruder e;
-                    e.material = strField(en, "material", e.material);
-                    e.color = strField(en, "color", e.color);
-                    e.nozzle = dblField(en, "nozzle", e.nozzle);
-                    e.filamentDiameter = dblField(en, "filamentDiameter", e.filamentDiameter);
-                    e.filamentDensity = dblField(en, "filamentDensity", e.filamentDensity);
-                    e.nozzleTemp = dblField(en, "nozzleTemp", e.nozzleTemp);
-                    e.nozzleTempFirstLayer = dblField(en, "nozzleTempFirstLayer", e.nozzleTempFirstLayer);
-                    list.push_back(e);
-                }
-                if (list.size() > 16) list.resize(16);
-                while (list.size() < 16) list.push_back(Extruder());
-                p.settings.extruders = list;
-            }
-            if (const json* ranges = child(pn, "zRanges"); ranges && ranges->is_array()) {
-                for (const auto& rn : *ranges) {
-                    if (!rn.is_object()) continue;
-                    ZRangeOverride r;
-                    r.startZ = dblField(rn, "startZ", 0.0);
-                    r.endZ = dblField(rn, "endZ", 0.0);
-                    r.values = deltaFromJson(child(rn, "values"));
-                    p.zRanges.push_back(r);
-                }
-            }
-            if (const json* sc = child(pn, "scripts"); sc && sc->is_object()) {
-                p.scripts.start = strField(*sc, "start", "");
-                p.scripts.layerChange = strField(*sc, "layerChange", "");
-                p.scripts.retraction = strField(*sc, "retraction", "");
-                p.scripts.toolChange = strField(*sc, "toolChange", "");
-                p.scripts.processChange = strField(*sc, "processChange", "");
-                p.scripts.end = strField(*sc, "end", "");
-                p.scripts.postProcess = strField(*sc, "postProcess", "");
-            }
-            procs.push_back(p);
+            procs.push_back(processFromJson(pn));
         }
     }
     if (procs.empty()) procs = StarterProcesses::defaultProcesses();
@@ -484,6 +490,67 @@ bool WorkSession::openProject(const std::string& path) {
     } else {
         lastError = "";
     }
+    return true;
+}
+
+bool WorkSession::saveConfig(const std::string& path) {
+    namespace fs = std::filesystem;
+    try {
+        fs::path fullPath = fs::absolute(path);
+        fs::path dir = fullPath.parent_path();
+        if (!dir.empty()) {
+            std::error_code ec;
+            fs::create_directories(dir, ec);
+        }
+        json root = json::object();
+        root["app"] = "SlicerStudio";
+        root["version"] = Slicer::VERSION;
+        root["kind"] = "configuration";
+        root["activeProcess"] = activeProcess;
+        json procs = json::array();
+        for (const auto& p : processes) procs.push_back(processToJson(p));
+        root["processes"] = procs;
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        if (!f) throw std::runtime_error("cannot open file");
+        std::string out = root.dump(2);
+        f.write(out.data(), (std::streamsize)out.size());
+        if (!f) throw std::runtime_error("write failed");
+        return true;
+    } catch (const std::exception& ex) {
+        lastError = "Cannot write configuration file " + path + ": " + ex.what();
+        return false;
+    } catch (...) {
+        lastError = "Cannot write configuration file " + path;
+        return false;
+    }
+}
+
+bool WorkSession::loadConfig(const std::string& path) {
+    json root;
+    try {
+        std::ifstream f(path);
+        if (!f) return false;
+        root = json::parse(f);
+    } catch (...) {
+        return false;
+    }
+    if (!root.is_object() || strField(root, "app", "") != "SlicerStudio") return false;
+    std::vector<Process> procs;
+    if (const json* pa = child(root, "processes"); pa && pa->is_array()) {
+        for (const auto& pn : *pa) {
+            if (pn.is_object()) procs.push_back(processFromJson(pn));
+        }
+    }
+    if (procs.empty()) return false;
+    processes = std::move(procs);
+    activeProcess = intField(root, "activeProcess", 0);
+    if (activeProcess < 0 || activeProcess >= (int)processes.size()) activeProcess = 0;
+    for (auto& o : objects) {
+        if (o.processIndex >= (int)processes.size()) o.processIndex = -1;
+    }
+    modified = true;
+    result.reset();
+    lastError.clear();
     return true;
 }
 

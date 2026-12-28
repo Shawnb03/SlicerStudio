@@ -365,7 +365,9 @@ bool PrinterProfile::importExternal(const std::string& path, PrinterProfile& out
 
 namespace ProfileStore {
 
-std::string defaultDirectory() {
+namespace {
+
+std::string appDataDirectory() {
     std::string appData;
 #ifdef _WIN32
     const char* a = std::getenv("APPDATA");
@@ -381,7 +383,19 @@ std::string defaultDirectory() {
     }
 #endif
     if (appData.empty()) appData = ".";
-    return (std::filesystem::path(appData) / "SlicerStudio" / "profiles").string();
+    return (std::filesystem::path(appData) / "SlicerStudio").string();
+}
+
+} // namespace
+
+std::string defaultDirectory() {
+    return (std::filesystem::path(appDataDirectory()) / "profiles").string();
+}
+
+std::string configurationPath() {
+    const char* env = std::getenv("SLICERSTUDIO_CONFIG");
+    if (env && *env) return env;
+    return (std::filesystem::path(appDataDirectory()) / "config.json").string();
 }
 
 std::string fileNameFor(const std::string& name) {

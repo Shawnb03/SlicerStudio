@@ -91,6 +91,10 @@ public:
     // Project files
     bool saveProject(const std::string& path);
     bool openProject(const std::string& path);
+
+    // Application configuration file: processes and the active process (no models).
+    bool saveConfig(const std::string& path);
+    bool loadConfig(const std::string& path);
 };
 
 } // namespace ss

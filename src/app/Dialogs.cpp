@@ -4,6 +4,7 @@
 #include "Dialogs.hpp"
 
 #include "AppStyle.hpp"
+#include "PrusaEngine.hpp"
 #include "SettingsView.hpp"
 
 #include <QCheckBox>
@@ -312,6 +313,8 @@ struct ProcessSettingsWindow::Impl {
     SettingsView* settingsView = nullptr;
     QDoubleSpinBox* quickLayerHeight = nullptr;
     QDoubleSpinBox* quickFirstLayerHeight = nullptr;
+    QComboBox* engineCombo = nullptr;
+    QLabel* engineNote = nullptr;
     QListWidget* rangeList = nullptr;
     QPlainTextEdit* startScript = nullptr;
     QPlainTextEdit* layerScript = nullptr;
@@ -378,8 +381,22 @@ ProcessSettingsWindow::ProcessSettingsWindow(const ss::Process& process, QWidget
     d->quickFirstLayerHeight->setToolTip(QStringLiteral("First layer height in millimetres (same as Quality > First layer height)."));
     nameRow->addWidget(d->quickFirstLayerHeight);
     nameRow->addWidget(new QLabel(QStringLiteral("mm"), this));
+    nameRow->addWidget(new QLabel(QStringLiteral("   Engine:"), this));
+    d->engineCombo = new QComboBox(this);
+    d->engineCombo->addItem(QStringLiteral("Built-in (SlicerStudio)"));
+    d->engineCombo->addItem(QStringLiteral("PrusaSlicer"));
+    d->engineCombo->setCurrentIndex((int)std::llround((double)d->process.settings.slicingEngine) == 1 ? 1 : 0);
+    d->engineCombo->setMinimumWidth(170);
+    d->engineCombo->setToolTip(QStringLiteral(
+        "Slicing engine for this process. Built-in = the SlicerStudio engine. "
+        "PrusaSlicer = run prusa-slicer-console.exe with an INI file built from these settings."));
+    nameRow->addWidget(d->engineCombo);
     nameRow->addStretch(1);
     root->addLayout(nameRow);
+    d->engineNote = new QLabel(this);
+    d->engineNote->setStyleSheet(QStringLiteral("color: #c9a24a;"));
+    d->engineNote->setWordWrap(true);
+    root->addWidget(d->engineNote);
 
     auto* tabs = new QTabWidget(this);
 
@@ -470,13 +487,41 @@ ProcessSettingsWindow::ProcessSettingsWindow(const ss::Process& process, QWidget
     });
     connect(d->rangeList, &QListWidget::itemDoubleClicked, this, [editRange](QListWidgetItem*) { editRange(); });
 
-    d->settingsView->changed = [this]() {
+    auto updateEngineNote = [this]() {
+        bool prusa = d->engineCombo->currentIndex() == 1;
+        if (!prusa) {
+            d->engineNote->clear();
+            d->engineNote->setVisible(false);
+            return;
+        }
+        if (ss::PrusaEngine::available()) {
+            d->engineNote->setText(QStringLiteral("PrusaSlicer engine: uses ") +
+                QString::fromStdString(ss::PrusaEngine::consolePath()));
+            d->engineNote->setStyleSheet(QStringLiteral("color: #9aa6b8;"));
+        } else {
+            d->engineNote->setText(QStringLiteral(
+                "PrusaSlicer console tool not found. Put prusa-slicer-console.exe in the 'prusa' folder next to "
+                "SlicerStudio.exe, or set the SLICERSTUDIO_PRUSA_CONSOLE environment variable."));
+            d->engineNote->setStyleSheet(QStringLiteral("color: #c9a24a;"));
+        }
+        d->engineNote->setVisible(true);
+    };
+    d->settingsView->changed = [this, updateEngineNote]() {
         if (d->syncingQuick) return;
         d->syncingQuick = true;
         d->quickLayerHeight->setValue(d->settingsView->getValue("layerHeight"));
         d->quickFirstLayerHeight->setValue(d->settingsView->getValue("firstLayerHeight"));
+        int engine = (int)std::llround(d->settingsView->getValue("slicingEngine"));
+        d->engineCombo->setCurrentIndex(engine == 1 ? 1 : 0);
+        updateEngineNote();
         d->syncingQuick = false;
     };
+    connect(d->engineCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, updateEngineNote](int idx) {
+        if (d->syncingQuick) return;
+        d->settingsView->setValue("slicingEngine", idx == 1 ? 1.0 : 0.0);
+        updateEngineNote();
+    });
+    updateEngineNote();
     connect(d->quickLayerHeight, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
         if (d->syncingQuick) return;
         d->settingsView->setValue("layerHeight", v);

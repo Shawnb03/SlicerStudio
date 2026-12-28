@@ -47,6 +47,9 @@ struct PrinterProfile {
 
 namespace ProfileStore {
 std::string defaultDirectory();
+// Application configuration file (processes and active process). Kept in user app-data so
+// it survives uninstall and upgrade.
+std::string configurationPath();
 std::string fileNameFor(const std::string& name);
 bool save(const PrinterProfile& profile, const std::string& directory, std::string& path);
 std::vector<PrinterProfile> loadAll(const std::string& directory);

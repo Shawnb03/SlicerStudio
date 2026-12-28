@@ -1,4 +1,4 @@
-// SlicerStudio - settings definitions (72 settings in 8 groups)
+// SlicerStudio - settings definitions (73 settings in 8 groups)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "Settings.hpp"
 
@@ -21,6 +21,7 @@ const std::vector<SettingDef> Defs = {
     D("bedSizeZ", 270.0, "Bed size Z", SettingGroup::Printer, SettingType::Double, 20.0, 2000.0, 1.0, "mm", {}, "Maximum print height. Default: 270 mm for the Duet 3 6HC printer."),
     D("nozzleDiameter", 0.4, "Nozzle diameter", SettingGroup::Printer, SettingType::Double, 0.1, 2.0, 0.05, "mm", {}, "Printer nozzle size. Default: 0.4 mm."),
     D("gcodeFlavor", 0.0, "G-code flavour", SettingGroup::Printer, SettingType::Enum, 0.0, 5.0, 1.0, "", {"Duet RRF 3", "Marlin 2", "Klipper", "Smoothieware", "Repetier", "OctoPrint"}, "Firmware command style of the G-code. Duet RRF 3 (RepRapFirmware 3) is the default for the Duet 3 6HC board."),
+    D("slicingEngine", 0.0, "Slicing engine", SettingGroup::Printer, SettingType::Enum, 0.0, 1.0, 1.0, "", {"Built-in", "PrusaSlicer"}, "Engine that makes the toolpaths. Built-in = the SlicerStudio engine. PrusaSlicer = run prusa-slicer-console.exe with an INI file built from these settings."),
     D("repairOnImport", 0.0, "Repair mesh on import", SettingGroup::Printer, SettingType::Bool, 0.0, 1.0, 1.0, "", {}, "Weld vertices, fix flipped triangles and fill holes when a model is loaded."),
     D("filamentDiameter", 1.75, "Filament diameter", SettingGroup::Printer, SettingType::Double, 1.0, 3.0, 0.01, "mm", {}, "Filament diameter."),
     D("filamentDensity", 1.24, "Filament density", SettingGroup::Printer, SettingType::Double, 0.5, 20.0, 0.01, "g/cm3", {}, "Used for weight estimates."),

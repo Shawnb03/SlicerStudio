@@ -7,6 +7,7 @@
 #include "Scene.hpp"
 #include "Settings.hpp"
 #include "Slicer.hpp"
+#include "PrusaEngine.hpp"
 #include "WorkSession.hpp"
 
 #include <algorithm>
@@ -102,6 +103,7 @@ struct CliOptions {
     std::optional<std::string> bed;
     std::optional<std::string> nozzle;
     std::optional<std::string> flavor;
+    std::optional<std::string> engine;
     std::optional<std::string> profile;
     bool heatmap = false;
     bool repair = false;
@@ -143,6 +145,7 @@ struct CliOptions {
             else if (a == "--bed") o.bed = next();
             else if (a == "--nozzle") o.nozzle = next();
             else if (a == "--flavor" || a == "--flavour") o.flavor = next();
+            else if (a == "--engine") o.engine = next();
             else if (a == "--profile") o.profile = next();
             else if (a == "--heatmap") o.heatmap = true;
             else if (a == "--repair") o.repair = true;
@@ -269,6 +272,15 @@ struct CliOptions {
                 return false;
             }
         }
+        if (o.engine) {
+            std::string v = lower(*o.engine);
+            if (v == "builtin" || v == "built-in" || v == "native" || v == "slicerstudio") s.slicingEngine = 0.0;
+            else if (v == "prusa" || v == "prusaslicer" || v == "prusa-slicer") s.slicingEngine = 1.0;
+            else {
+                error = "Unknown --engine value '" + *o.engine + "' (use builtin or prusa)";
+                return false;
+            }
+        }
         if (o.profile) {
             ss::PrinterProfile prof;
             if (!ss::PrinterProfile::load(*o.profile, prof)) {
@@ -315,6 +327,7 @@ const char* HelpText =
     "  --bed <WxDxH>                 Bed size in mm (default 370x250x270, Duet 3 6HC printer)\n"
     "  --nozzle <mm>                 Nozzle diameter (default 0.4)\n"
     "  --flavor <name>               duet (RRF 3, default) | marlin | klipper | smoothie | repetier | octoprint\n"
+    "  --engine <name>               builtin (default) | prusa (prusa-slicer-console.exe)\n"
     "  --profile <file.json>         Load a printer/filament profile\n"
     "  --repair                      Repair the mesh (weld, fix normals, fill holes) before slicing\n"
     "  --heatmap                     With --screenshot: show the overhang heatmap in Prepare mode\n"
@@ -355,12 +368,21 @@ int runSlice(const CliOptions& opts) {
     // Place the model on the bed, centred at the bed origin.
     ss::Mesh world = ss::MeshOps::transform(mesh,
         ss::Mat4::translation(ss::Vec3(-b.center().x, -b.center().y, -b.min.z)));
-    ss::SliceResult res = ss::Slicer::sliceMesh(world, s);
+    ss::SliceResult res;
+    std::string engineError;
+    if ((int)std::llround((double)s.slicingEngine) == 1) {
+        if (!ss::PrusaEngine::sliceMesh(world, s, res, &engineError)) {
+            std::cerr << "Error: " << engineError << "\n";
+            return 1;
+        }
+    } else {
+        res = ss::Slicer::sliceMesh(world, s);
+    }
     if (!res.ok) {
         std::cerr << "Error: " << res.error << "\n";
         return 1;
     }
-    std::string g = ss::GCodeWriter::writeGcode(res, s, fileName(modelPath));
+    std::string g = !res.gcode.empty() ? res.gcode : ss::GCodeWriter::writeGcode(res, s, fileName(modelPath));
     {
         std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
         if (!out) {
@@ -403,6 +425,14 @@ std::string absPath(const std::string& p) {
     return std::filesystem::absolute(std::filesystem::path(p)).string();
 }
 
+void setProcessEnv(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
 // Creates the window, applies the process/CLI options and loads the model if one was given.
 std::unique_ptr<MainWindow> prepareWindow(const CliOptions& opts, std::string& error) {
     ss::Settings settings = ss::StarterProcesses::defaultProcesses()[0].settings;
@@ -416,6 +446,9 @@ int runScreenshot(const CliOptions& opts) {
     std::string shot = absPath(*opts.screenshotPath);
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(shot).parent_path(), ec);
+    // Do not read or overwrite the user configuration during screenshots.
+    setProcessEnv("SLICERSTUDIO_CONFIG",
+        (std::filesystem::path(shot).parent_path() / "slicerstudio-test-config.json").string());
     std::string error;
     auto w = prepareWindow(opts, error);
     if (!w) {
@@ -449,6 +482,8 @@ int runSelfTest(const CliOptions& opts) {
     std::filesystem::path outDir = reportFile.parent_path();
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
+    // Do not read or overwrite the user configuration during the self-test.
+    setProcessEnv("SLICERSTUDIO_CONFIG", (outDir / "selftest-config.json").string());
     std::ostringstream report;
     int fails = 0;
     auto check = [&](bool ok, const std::string& what) {
@@ -515,6 +550,13 @@ int runSelfTest(const CliOptions& opts) {
     check(w->saveProject(proj), "save project");
     check(fileSize(proj) > 100, "project file written");
     check(w->openProject(proj), "open project");
+    {
+        std::string cfgPath = (outDir / "selftest-config.json").string();
+        check(w->session().saveConfig(cfgPath) && fileSize(cfgPath) > 100, "configuration file saves");
+        ss::WorkSession cfgSession;
+        check(cfgSession.loadConfig(cfgPath) && cfgSession.processes.size() == w->session().processes.size(),
+              "configuration file loads");
+    }
     check(w->sliceNow(), "slice after reopening project");
     std::string g2 = (outDir / "selftest2.gcode").string();
     check(w->exportGcode(g2), "export G-code after reopening project");

@@ -6,6 +6,7 @@
 #include "GCode3mf.hpp"
 #include "Mesh.hpp"
 #include "Polygons.hpp"
+#include "PrusaEngine.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -418,6 +419,34 @@ bool WorkSession::sliceAll() {
     SliceResult combined;
     bool any = false;
 
+    // PrusaSlicer engine (per process): run the console tool for the whole plate as one mesh.
+    if ((int)std::llround((double)activeProcessObj().settings.slicingEngine) == 1) {
+        Mesh plateMesh;
+        bool haveMesh = false;
+        for (const auto& o : objects) {
+            if (!o.visible || o.mesh.empty()) continue;
+            if (o.plateIndex != activePlate) continue;
+            plateMesh.appendTransformed(o.mesh, o.matrix());
+            haveMesh = true;
+        }
+        if (!haveMesh) {
+            result.reset();
+            lastError = "Nothing to slice. Import a model first.";
+            return false;
+        }
+        const Settings& eff = activeProcessObj().settings;
+        SliceResult r;
+        std::string err;
+        if (!PrusaEngine::sliceMesh(plateMesh, eff, r, &err)) {
+            result.reset();
+            lastError = err.empty() ? "PrusaSlicer slicing failed." : err;
+            return false;
+        }
+        r.used = eff;
+        result = std::move(r);
+        return true;
+    }
+
     struct Job {
         SceneObject* o = nullptr;
         Process* p = nullptr;
@@ -577,6 +606,7 @@ void WorkSession::applyPrinterProfile(const PrinterProfile& profile) {
 std::string WorkSession::buildGcode() {
     if (!hasResult() || !result) sliceAll();
     if (!result) return "";
+    if (!result->gcode.empty()) return result->gcode;
     return GCodeWriter::writeGcode(*result, activeProcessObj().settings, visibleModelNames(), &activeProcessObj());
 }
 

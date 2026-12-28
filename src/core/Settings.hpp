@@ -100,6 +100,7 @@ public:
     Ref bedSizeZ{this, "bedSizeZ"};
     Ref nozzleDiameter{this, "nozzleDiameter"};
     Ref gcodeFlavor{this, "gcodeFlavor"};
+    Ref slicingEngine{this, "slicingEngine"};
     Ref repairOnImport{this, "repairOnImport"};
     Ref filamentDiameter{this, "filamentDiameter"};
     Ref filamentDensity{this, "filamentDensity"};

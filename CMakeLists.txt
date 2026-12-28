@@ -51,6 +51,7 @@ add_library(slicerstudio_core STATIC
   src/core/GCode3mf.cpp
   src/core/MeshTools.cpp
   src/core/TextEmboss.cpp
+  src/core/PrusaEngine.cpp
   src/core/WorkSession.cpp
   src/core/WorkSession.Project.cpp)
 target_include_directories(slicerstudio_core PUBLIC src/core third_party/nlohmann third_party/httplib)

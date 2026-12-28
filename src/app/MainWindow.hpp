@@ -12,6 +12,7 @@
 #include <vector>
 
 class QCheckBox;
+class QCloseEvent;
 class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
@@ -55,6 +56,7 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent* e) override;
+    void closeEvent(QCloseEvent* e) override;
 
 private:
     // UI construction
@@ -140,6 +142,9 @@ private:
     void onOpenProject();
     void onSaveProject();
     void onSaveProjectAs();
+    void onSaveConfigFile();
+    void onLoadConfigFile();
+    void persistConfig();
 
     // Undo / redo, plates, heatmap, paint, printer profile, layout view, about
     void pushUndo();
