@@ -1948,7 +1948,7 @@ static void testPrusaEngine() {
 #ifdef _WIN32
     fs::path fake = tmp / "fake-slicer.cmd";
     {
-        std::ofstream f(fake);
+        std::ofstream f(fake, std::ios::binary);
         f << "@echo off\r\nsetlocal\r\nset \"out=\"\r\n:loop\r\nif \"%~1\"==\"\" goto done\r\n"
              "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\nshift\r\ngoto loop\r\n:done\r\n"
              "copy /Y \"%~dp0fixture.gcode\" \"%out%\" >nul\r\nexit /b 0\r\n";
