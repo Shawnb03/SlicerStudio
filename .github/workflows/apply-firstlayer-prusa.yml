@@ -1,0 +1,53 @@
+name: Apply first layer flow PrusaSlicer fix
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply edits
+        shell: bash
+        run: |
+          python - <<'PY'
+          nl = chr(10)
+          def sub(path, old, new):
+              s = open(path, encoding='utf-8').read()
+              assert old in s, 'missing in ' + path + ': ' + old[:50]
+              open(path, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+
+          sub('src/core/PrusaEngine.cpp',
+              '    kn("extrusion_width", lw);',
+              '    kn("extrusion_width", lw);' + nl +
+              '    // PrusaSlicer has no first-layer flow ratio. A wider first-layer extrusion width gives the' + nl +
+              '    // same extra bead volume and squish as firstLayerFlow in the built-in engine.' + nl +
+              '    kn("first_layer_extrusion_width", lw * std::clamp((double)s.firstLayerFlow, 0.5, 2.0));')
+          sub('src/core/SettingsDefs.cpp',
+              '"Extra extrusion on the first layer for bed adhesion (built-in engine). 1.0 = same as other layers. Try 1.10 to 1.20 if the first layer does not stick."',
+              '"Extra material on the first layer for bed adhesion. Built-in engine: scales first-layer extrusion. PrusaSlicer engine: sets the first-layer extrusion width to line width x flow. 1.0 = same as other layers. Try 1.10 to 1.20 if the first layer does not stick."')
+          sub('tests/core_tests/main.cpp',
+              '''    check(has("bed_shape = 0x0,370x0,370x250,0x250" + nl + "") && has("max_print_height = 270" + nl + ""),
+                    "PrusaSlicer INI maps the bed size");'''.replace('nl', repr(nl)),
+              '''    check(has("bed_shape = 0x0,370x0,370x250,0x250" + nl + "") && has("max_print_height = 270" + nl + ""),
+                    "PrusaSlicer INI maps the bed size");
+                  {
+                      Settings ff;
+                      ff.lineWidth = 0.4;
+                      ff.firstLayerFlow = 1.25;
+                      const std::string inif = PrusaEngine::buildConfigIni(ff);
+                      check(inif.find("first_layer_extrusion_width = 0.5" + nl + "") != std::string::npos,
+                            "PrusaSlicer INI maps first layer flow to first layer extrusion width");
+                      check(inif.find("extrusion_width = 0.4" + nl + "") != std::string::npos,
+                            "first layer flow does not change normal extrusion width");
+                  }'''.replace('nl', repr(nl)))
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/core/PrusaEngine.cpp src/core/SettingsDefs.cpp tests/core_tests/main.cpp
+          git commit -m "Map First layer flow to PrusaSlicer first layer extrusion width"
+          git push
