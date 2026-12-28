@@ -23,8 +23,8 @@ jobs:
           python - <<'PY'
           p='tests/core_tests/main.cpp'
           s=open(p,encoding='utf-8').read()
-          old='check(PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok, "PrusaSlicer adapter runs the fake console and parses G-code");'
-          new='check(PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok, std::string("PrusaSlicer adapter runs the fake console and parses G-code") + " err=" + err);'
+          old='    check(PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok, "PrusaSlicer adapter runs the fake console and parses G-code");'
+          new='    bool fakeOk = PrusaEngine::sliceMesh(box, s2, ran, &err) && ran.ok;\n    check(fakeOk, std::string("PrusaSlicer adapter runs the fake console and parses G-code") + " err=[" + err + "]");'
           assert old in s, 'pattern missing'
           open(p,'w',encoding='utf-8',newline='\n').write(s.replace(old,new,1))
           PY
