@@ -18,7 +18,7 @@ jobs:
           cat > /tmp/q.patch <<'PATCH'
           --- a/src/core/PrusaEngine.cpp
           +++ b/src/core/PrusaEngine.cpp
-          @@ -149,7 +149,12 @@
+          @@ -149,7 +149,11 @@
            std::string runCommand(const std::string& cmd, int& exitCode) {
                exitCode = -1;
            #ifdef _WIN32
