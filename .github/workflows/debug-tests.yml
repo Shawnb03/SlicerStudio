@@ -38,9 +38,8 @@ jobs:
                        "echo done out=[%out%] >> C:\\ssprobe\\trace.txt\r\n"
                        "for %%F in (\"%out%\") do set \"outdir=%%~dpF\"\r\n"
                        "if exist \"%outdir%\" (echo outdir=yes >> C:\\ssprobe\\trace.txt) else (echo outdir=no >> C:\\ssprobe\\trace.txt)\r\n"
-                       "dir /b \"%outdir%\" >> C:\\ssprobe\\trace.txt 2>&1\r\n"
-                       "copy /Y \"%~dp0fixture.gcode\" \"%out%\" >> C:\\ssprobe\\trace.txt 2>&1\r\n"
-                       "echo copyrc=%errorlevel% >> C:\\ssprobe\\trace.txt\r\n"
+                       "type \"%~dp0fixture.gcode\" > \"%out%\"\r\n"
+                       "echo typerc=%errorlevel% >> C:\\ssprobe\\trace.txt\r\n"
                        "if exist \"%out%\" (echo out_exists=yes >> C:\\ssprobe\\trace.txt) else (echo out_exists=no >> C:\\ssprobe\\trace.txt)\r\n"
                        "exit /b 0\r\n";
           '''
