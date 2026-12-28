@@ -1,0 +1,19 @@
+name: Republish v0.2.1-cpp
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run download 52225192703 --repo Shawnb03/SlicerStudio -n SlicerStudio-windows-x64 -D dist
+          find dist -type f -exec ls -l {} +
+          gh release upload v0.2.1-cpp $(find dist -type f -name 'SlicerStudio-0.2.0-win64-*') --clobber --repo Shawnb03/SlicerStudio
+          gh api repos/Shawnb03/SlicerStudio/releases/496620990 -X PATCH -f target_commitish=e6c0eb9fbcc834da37afddd1d4dfea0c895aa10b > /dev/null
+          gh api repos/Shawnb03/SlicerStudio/git/refs/tags/v0.2.1-cpp -X PATCH -f sha=e6c0eb9fbcc834da37afddd1d4dfea0c895aa10b -F force=true > /dev/null
