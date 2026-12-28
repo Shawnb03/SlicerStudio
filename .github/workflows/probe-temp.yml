@@ -1,0 +1,43 @@
+name: Probe temp
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  p:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe
+        shell: bash
+        run: |
+          python - <<'PY'
+          import subprocess, os, tempfile, ctypes
+          base = tempfile.gettempdir()
+          d = os.path.join(base, 'ss_probe_py')
+          os.makedirs(d, exist_ok=True)
+          fx = os.path.join(d, 'fixture.gcode')
+          open(fx, 'wb').write(b'G1 X1 Y1 E1\n')
+          buf = ctypes.create_unicode_buffer(1024)
+          ctypes.windll.kernel32.GetLongPathNameW(fx, buf, 1024)
+          longfx = buf.value
+          o = []
+          o.append('base=' + repr(base))
+          o.append('fx=' + repr(fx))
+          o.append('longfx=' + repr(longfx))
+          o.append('exists=' + str(os.path.exists(fx)) + ' size=' + str(os.path.getsize(fx)))
+          for label, src in [('short', fx), ('long', longfx)]:
+              dst = os.path.join(d, 'out_' + label + '.txt')
+              line = 'cmd.exe /d /s /c "type "' + src + '" > "' + dst + '" 2>&1"'
+              r = subprocess.run(line, capture_output=True, text=True)
+              o.append('%s rc=%s stdout=%r stderr=%r dst_exists=%s dst_size=%s' % (label, r.returncode, r.stdout, r.stderr, os.path.exists(dst), os.path.getsize(dst) if os.path.exists(dst) else -1))
+          open('.debug/probe.txt', 'w').write('\n'.join(o) + '\n')
+          PY
+          mkdir -p .debug
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B tmp-log
+          git add -f .debug/probe.txt
+          git commit -m "Probe temp"
+          git push -f origin tmp-log
