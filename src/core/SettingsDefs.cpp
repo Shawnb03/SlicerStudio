@@ -27,7 +27,7 @@ const std::vector<SettingDef> Defs = {
     D("filamentDensity", 1.24, "Filament density", SettingGroup::Printer, SettingType::Double, 0.5, 20.0, 0.01, "g/cm3", {}, "Used for weight estimates."),
     D("layerHeight", 0.2, "Layer height", SettingGroup::Quality, SettingType::Double, 0.04, 0.8, 0.01, "mm", {}, "Layer height for the whole print."),
     D("firstLayerHeight", 0.20, "First layer height", SettingGroup::Quality, SettingType::Double, 0.04, 1.2, 0.01, "mm", {}, "Height of the first layer. Keep it equal to the layer height or slightly lower for good bed adhesion. Default: 0.20 mm."),
-    D("firstLayerFlow", 1.0, "First layer flow", SettingGroup::Quality, SettingType::Double, 0.5, 2.0, 0.05, "x", {}, "Extra extrusion on the first layer for bed adhesion (built-in engine). 1.0 = same as other layers. Try 1.10 to 1.20 if the first layer does not stick."),
+    D("firstLayerFlow", 1.0, "First layer flow", SettingGroup::Quality, SettingType::Double, 0.5, 2.0, 0.05, "x", {}, "Extra material on the first layer for bed adhesion. Built-in engine: scales first-layer extrusion. PrusaSlicer engine: sets the first-layer extrusion width to line width x flow. 1.0 = same as other layers. Try 1.10 to 1.20 if the first layer does not stick."),
     D("lineWidth", 0.42, "Extrusion width", SettingGroup::Quality, SettingType::Double, 0.1, 2.0, 0.01, "mm", {}, "Width of one printed line."),
     D("perimeters", 2.0, "Perimeters", SettingGroup::Quality, SettingType::Int, 0.0, 20.0, 1.0, "", {}, "Number of walls around each layer."),
     D("solidTopLayers", 3.0, "Top solid layers", SettingGroup::Quality, SettingType::Int, 0.0, 30.0, 1.0, "", {}, "Solid layers at the top of the model."),

@@ -242,6 +242,9 @@ std::string buildConfigIni(const Settings& s) {
     kn("layer_height", (double)s.layerHeight);
     kn("first_layer_height", (double)s.firstLayerHeight);
     kn("extrusion_width", lw);
+    // PrusaSlicer has no first-layer flow ratio. A wider first-layer extrusion width gives the
+    // same extra bead volume and squish as firstLayerFlow in the built-in engine.
+    kn("first_layer_extrusion_width", lw * std::clamp((double)s.firstLayerFlow, 0.5, 2.0));
     kn("perimeters", (double)s.perimeters);
     kn("top_solid_layers", (double)s.solidTopLayers);
     kn("bottom_solid_layers", (double)s.solidBottomLayers);
