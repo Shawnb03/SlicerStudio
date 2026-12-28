@@ -12,6 +12,7 @@ jobs:
       - name: Probe
         shell: bash
         run: |
+          mkdir -p .debug
           python - <<'PY'
           import subprocess, os, tempfile, ctypes
           base = tempfile.gettempdir()
@@ -34,7 +35,6 @@ jobs:
               o.append('%s rc=%s stdout=%r stderr=%r dst_exists=%s dst_size=%s' % (label, r.returncode, r.stdout, r.stderr, os.path.exists(dst), os.path.getsize(dst) if os.path.exists(dst) else -1))
           open('.debug/probe.txt', 'w').write('\n'.join(o) + '\n')
           PY
-          mkdir -p .debug
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B tmp-log
