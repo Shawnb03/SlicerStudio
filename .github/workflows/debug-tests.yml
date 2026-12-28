@@ -30,15 +30,17 @@ jobs:
           start=s.index('        f << "@echo off')
           end=s.index('    }\n#else', start)
           newblock = r'''        f << "@echo off\r\nsetlocal\r\nset \"out=\"\r\n"
-                       "echo start args=[%*] dp0=[%~dp0] > C:\\ssprobe\\trace.txt\r\n"
+                       "echo start args=[%*] dp0=[%~dp0] cwd=[%cd%] > C:\\ssprobe\\trace.txt\r\n"
                        "if exist \"%~dp0fixture.gcode\" (echo fixture=yes >> C:\\ssprobe\\trace.txt) else (echo fixture=no >> C:\\ssprobe\\trace.txt)\r\n"
+                       "for %%A in (\"%~dp0fixture.gcode\") do echo fixture_size=%%~zA >> C:\\ssprobe\\trace.txt\r\n"
                        "dir /b \"%~dp0\" >> C:\\ssprobe\\trace.txt\r\n"
                        ":loop\r\nif \"%~1\"==\"\" goto done\r\n"
                        "if /I \"%~1\"==\"-o\" set \"out=%~2\"\r\nshift\r\ngoto loop\r\n:done\r\n"
                        "echo done out=[%out%] >> C:\\ssprobe\\trace.txt\r\n"
                        "for %%F in (\"%out%\") do set \"outdir=%%~dpF\"\r\n"
                        "if exist \"%outdir%\" (echo outdir=yes >> C:\\ssprobe\\trace.txt) else (echo outdir=no >> C:\\ssprobe\\trace.txt)\r\n"
-                       "type \"%~dp0fixture.gcode\" > \"%out%\"\r\n"
+                       "ping -n 2 127.0.0.1 >nul\r\n"
+                       "type \"%~dp0fixture.gcode\" > \"%out%\" 2>> C:\\ssprobe\\trace.txt\r\n"
                        "echo typerc=%errorlevel% >> C:\\ssprobe\\trace.txt\r\n"
                        "if exist \"%out%\" (echo out_exists=yes >> C:\\ssprobe\\trace.txt) else (echo out_exists=no >> C:\\ssprobe\\trace.txt)\r\n"
                        "exit /b 0\r\n";
