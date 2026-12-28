@@ -83,11 +83,12 @@ if (-not (Test-Path $depsPrefix)) { Fail "Dependencies prefix not found: $depsPr
 
 # --- 5. Configure + build the console target ---
 Step "Configuring PrusaSlicer"
-& $CMake -S . -B build -G $Generator -A x64 -DCMAKE_BUILD_TYPE=$Config -DSLIC3R_BUILD_TESTS=OFF "-DCMAKE_PREFIX_PATH=$($depsPrefix -replace '\\','/')"
+& $CMake -S . -B build -G $Generator -A x64 -DCMAKE_BUILD_TYPE=$Config -DCMAKE_CONFIGURATION_TYPES=$Config -DSLIC3R_BUILD_TESTS=OFF -DSLIC3R_GUI=OFF "-DCMAKE_PREFIX_PATH=$($depsPrefix -replace '\\','/')"
 if ($LASTEXITCODE -ne 0) { Fail "PrusaSlicer configure failed" }
 
 Step "Building prusa-slicer-console ($Config)"
-& $CMake --build build --config $Config --target prusa-slicer-console -- /m
+& $CMake --build build --config $Config --target PrusaSlicer_app_console -- /m
+& $CMake --build build --config $Config --target PrusaSlicerDllsCopy -- /m
 if ($LASTEXITCODE -ne 0) { Fail "prusa-slicer-console build failed" }
 
 # --- 6. Collect the output ---
