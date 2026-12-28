@@ -45,6 +45,7 @@ jobs:
           PY
           cmake -S . -B build-cpp -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
           cmake --build build-cpp --target SlicerStudioCoreTests --parallel
+          mkdir -p /c/ssprobe
           ./build-cpp/SlicerStudioCoreTests.exe > coretests.log 2>&1 || true
           mkdir -p .debug
           { grep FAIL coretests.log || echo 'no FAIL lines'; } > .debug/fails.txt
