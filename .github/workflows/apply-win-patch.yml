@@ -15,17 +15,18 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
+          nl=chr(10)
           p='.github/workflows/windows.yml'
           s=open(p,encoding='utf-8').read()
           step=open('windows_new_step.txt',encoding='utf-8').read()
           marker='      - name: Update documentation screenshots (optional)'
           assert marker in s, 'step marker missing'
           s=s.replace(marker, step + marker, 1)
-          a='            build/smoke/table.gcode\n'
-          b='            build/smoke/table.gcode\n            build/smoke/prusa.gcode\n'
+          a='            build/smoke/table.gcode' + nl
+          b='            build/smoke/table.gcode' + nl + '            build/smoke/prusa.gcode' + nl
           assert a in s, 'artifact marker missing'
           s=s.replace(a,b,1)
-          open(p,'w',encoding='utf-8',newline='\n').write(s)
+          open(p,'w',encoding='utf-8').write(s)
           PY
           git rm -q windows_new_step.txt
           git config user.name "Shawnb03"
