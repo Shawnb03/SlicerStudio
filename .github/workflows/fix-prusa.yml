@@ -1,0 +1,30 @@
+name: Fix fake console batch file mode
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Patch test
+        shell: bash
+        run: |
+          python - <<'PY'
+          p='tests/core_tests/main.cpp'
+          s=open(p,encoding='utf-8').read()
+          old='    fs::path fake = tmp / "fake-slicer.cmd";\n    {\n        std::ofstream f(fake);'
+          new='    fs::path fake = tmp / "fake-slicer.cmd";\n    {\n        std::ofstream f(fake, std::ios::binary);'
+          assert old in s, 'pattern missing'
+          s=s.replace(old,new,1)
+          open(p,'w',encoding='utf-8',newline='\n').write(s)
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add tests/core_tests/main.cpp
+          git commit -m "Write the Windows fake console batch file in binary mode"
+          git push
