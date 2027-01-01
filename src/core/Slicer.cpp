@@ -1009,15 +1009,16 @@ SliceResult sliceMesh(const Mesh& meshIn, const Settings& settingsIn,
             double ifaceSpacing = lw / (Math::clamp((double)eff.supportInterfaceDensity, 20.0, 100.0) / 100.0);
 
             if (tree) {
-                // Each support polygon is a branch cross-section. Print two wall rings
-                // and sparse infill with supportDensity inside. Interface layers print
-                // dense rings to make a solid roof.
+                // Each support polygon is a branch cross-section. Print three wall rings
+                // and sparse infill with supportDensity inside. Fewer rings make a hollow
+                // tube that breaks easily, so keep three rings for solid, strong branches.
+                // Interface layers print dense rings to make a solid roof.
                 Feature rf = iface ? Feature::SupportInterface : Feature::Support;
                 double ringStep = iface ? ifaceSpacing : lw;
                 Paths2 treeInner;
                 for (const auto& loop : sup) {
                     Paths2 cur{loop};
-                    const int rings = iface ? 24 : 1;
+                    const int rings = iface ? 24 : 3;
                     for (int ring = 0; ring < rings; ++ring) {
                         if (cur.empty()) break;
                         emitPaths(b, cur, true, rf, (double)eff.supportSpeed);

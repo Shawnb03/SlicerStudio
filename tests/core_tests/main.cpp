@@ -535,6 +535,16 @@ static void testSliceSupports() {
             check(anySupport, "tree support boundary check has supports");
             check(staysOutside, "tree supports stay outside the object outline and gap");
 
+            // Tree branches must not be hollow single-wall tubes. Measure the emitted
+            // support filament against the solid volume of the branch cross-sections.
+            double totalArea = 0.0;
+            for (const auto& layer : sup) totalArea += Polygons::pathsArea(layer);
+            double fd = (double)ts.filamentDiameter;
+            double solidFil = totalArea * (double)ts.layerHeight / (Math::PI * fd * fd * 0.25);
+            double emitted = r.stats.byFeature[(int)Feature::Support].filamentMm +
+                r.stats.byFeature[(int)Feature::SupportInterface].filamentMm;
+            check(emitted > solidFil * 1.1, "tree support branches print solid walls");
+
             // Tree supports must also reach the object and attach under its overhang.
             int top = -1;
             for (int i = (int)sup.size() - 1; i >= 0; --i)
