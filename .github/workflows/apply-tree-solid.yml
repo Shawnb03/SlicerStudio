@@ -1,0 +1,39 @@
+name: Apply tree support solid branch fix
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Patch and push
+        run: |
+          python3 - <<'PY'
+          import sys
+
+          def sub(path, old, new):
+              s = open(path).read()
+              if old not in s:
+                  print("missing in", path)
+                  sys.exit(1)
+              open(path, "w").write(s.replace(old, new, 1))
+
+          old1 = "                // Each support polygon is a branch cross-section. Print two wall rings\n                // and sparse infill with supportDensity inside. Interface layers print\n                // dense rings to make a solid roof."
+          new1 = "                // Each support polygon is a branch cross-section. Print three wall rings\n                // and sparse infill with supportDensity inside. Fewer rings make a hollow\n                // tube that breaks easily, so keep three rings for solid, strong branches.\n                // Interface layers print dense rings to make a solid roof."
+          sub("src/core/Slicer.cpp", old1, new1)
+          sub("src/core/Slicer.cpp", "const int rings = iface ? 24 : 1;", "const int rings = iface ? 24 : 3;")
+
+          old2 = '            check(staysOutside, "tree supports stay outside the object outline and gap");\n'
+          new2 = old2 + '\n            // Tree branches must not be hollow single-wall tubes. Measure the emitted\n            // support filament against the solid volume of the branch cross-sections.\n            double totalArea = 0.0;\n            for (const auto& layer : sup) totalArea += Polygons::pathsArea(layer);\n            double fd = (double)ts.filamentDiameter;\n            double solidFil = totalArea * (double)ts.layerHeight / (Math::PI * fd * fd * 0.25);\n            double emitted = r.stats.byFeature[(int)Feature::Support].filamentMm +\n                r.stats.byFeature[(int)Feature::SupportInterface].filamentMm;\n            check(emitted > solidFil * 1.1, "tree support branches print solid walls");\n'
+          sub("tests/core_tests/main.cpp", old2, new2)
+          PY
+          git config user.name "Shawnb03"
+          git config user.email "Shawnb03@yahoo.com"
+          git add src/core/Slicer.cpp tests/core_tests/main.cpp
+          git commit -m "Print solid tree support branches with three wall rings"
+          git push
